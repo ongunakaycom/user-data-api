@@ -33,7 +33,7 @@ export const getUserById = async (req: Request, res: Response): Promise<void> =>
 
 export const createUser = async (req: Request, res: Response): Promise<void> => {
   try {
-    const { name, email } = req.body;
+    const { name, email } = req.body as { name: string; email: string };
     
     if (!name || !email) {
       res.status(400).json({ error: 'Name and email are required' });
@@ -53,15 +53,19 @@ export const createUser = async (req: Request, res: Response): Promise<void> => 
 
 export const updateUser = async (req: Request, res: Response): Promise<void> => {
   try {
-    const id = parseInt(req.params.id);
-    const { name, email } = req.body;
+    const id = (req as Express.Request & { validatedId?: number }).validatedId ?? parseInt(req.params.id, 10);
+    const { name, email } = req.body as { name?: string; email?: string };
+
+    const updates: { name?: string; email?: string } = {};
+    if (name !== undefined) updates.name = name;
+    if (email !== undefined) updates.email = email;
 
     if (isNaN(id)) {
       res.status(400).json({ error: 'Invalid user ID' });
       return;
     }
 
-    const updatedUser = await userService.update(id, { name, email });
+    const updatedUser = await userService.update(id, updates);
     
     if (!updatedUser) {
       res.status(404).json({ error: 'User not found' });

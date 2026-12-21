@@ -8,24 +8,29 @@ class CacheService {
   private totalResponseTime: number;
   private requestCount: number;
   private pendingRequests: Map<number, Promise<User>>;
+  private readonly maxEntries: number;
 
-  constructor(ttlSeconds: number = 60) {
+  constructor(ttlSeconds: number = 60, maxEntries: number = 1000) {
     this.cache = new Map();
     this.ttl = ttlSeconds * 1000;
+    this.maxEntries = maxEntries;
     this.hits = 0;
     this.misses = 0;
     this.totalResponseTime = 0;
     this.requestCount = 0;
     this.pendingRequests = new Map();
-    
-    // Start background cleanup job
+
+    // Start background cleanup job (unref'd so it does not keep the process alive)
     this.startCleanupJob();
   }
 
   private startCleanupJob(): void {
-    setInterval(() => {
+    const timer = setInterval(() => {
       this.cleanupStaleEntries();
     }, 30000); // Run every 30 seconds
+    if (timer.unref) {
+      timer.unref();
+    }
   }
 
   private cleanupStaleEntries(): void {
@@ -122,6 +127,21 @@ class CacheService {
   }
 
   set(id: number, user: User): void {
+    // Evict the oldest entry when the cache is full so memory stays bounded.
+    if (this.cache.size >= this.maxEntries && !this.cache.has(id)) {
+      let oldestId: number | undefined;
+      let oldestTime: number | undefined;
+      for (const [cachedId, entry] of this.cache.entries()) {
+        if (oldestTime === undefined || entry.timestamp < oldestTime) {
+          oldestId = cachedId;
+          oldestTime = entry.timestamp;
+        }
+      }
+      if (oldestId !== undefined) {
+        this.cache.delete(oldestId);
+      }
+    }
+
     this.cache.set(id, {
       data: user,
       timestamp: Date.now()

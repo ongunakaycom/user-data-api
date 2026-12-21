@@ -41,11 +41,11 @@ user-data-api/
 
 ## 🛠️ Tech Stack
 
-- **Runtime**: Node.js
+- **Runtime**: Node.js (v18 or higher)
 - **Language**: TypeScript
 - **Framework**: Express.js
-- **Cache**: Redis
-- **Queue**: Bull (Redis-based)
+- **Cache**: In-memory Map (Redis client `ioredis` is installed for a future Redis-backed layer)
+- **Queue**: In-memory queue (Bull is installed for a future Redis-backed layer)
 - **Package Manager**: pnpm
 - **Build Tool**: TypeScript Compiler (tsc)
 
@@ -78,14 +78,20 @@ cp .env.example .env
 
 ### Configuration
 
-Create a `.env` file:
+Copy `.env.example` to `.env` and adjust:
 
 ```env
 PORT=3000
+NODE_ENV=development
+CORS_ORIGIN=*
 REDIS_URL=redis://localhost:6379
-RATE_LIMIT_WINDOW=60000
+RATE_LIMIT_WINDOW_MS=60000
 RATE_LIMIT_MAX=100
+RATE_LIMIT_BURST=5
+RATE_LIMIT_BURST_WINDOW_MS=10000
 ```
+
+Rate limiting and cache TTL are now driven by `RATE_LIMIT_*` environment variables.
 
 ### Running the Application
 
@@ -107,17 +113,18 @@ pnpm start
 ### User Routes
 | Method | Endpoint | Description | Rate Limited |
 |--------|----------|-------------|--------------|
-| GET | `/api/users/:id` | Get user by ID | Yes |
-| POST | `/api/users` | Create new user | Yes |
-| PUT | `/api/users/:id` | Update user | Yes |
-| DELETE | `/api/users/:id` | Delete user | Yes |
+| GET | `/users` | List all users | Yes |
+| GET | `/users/:id` | Get user by ID | Yes |
+| POST | `/users` | Create new user | Yes |
+| PUT | `/users/:id` | Update user | Yes |
+| DELETE | `/users/:id` | Delete user | Yes |
 
 ### Cache Routes
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | `/api/cache/stats` | Get cache statistics |
-| DELETE | `/api/cache/clear` | Clear entire cache |
-| DELETE | `/api/cache/:key` | Clear specific cache key |
+| GET | `/cache/status` | Get cache statistics |
+| DELETE | `/cache` | Clear entire cache |
+| DELETE | `/cache/:key` | Clear specific cache key |
 
 ---
 
@@ -146,36 +153,29 @@ pnpm start
 ## 🧪 Testing
 
 ```bash
-# Run unit tests
+# Run unit tests (vitest)
 pnpm test
-
-# Run with coverage
-pnpm test:coverage
-
-# Run e2e tests
-pnpm test:e2e
 ```
 
 ---
 
 ## 📈 Performance Optimizations
 
-- **Connection Pooling**: Efficient Redis connection management
-- **Compression**: Response compression enabled
-- **Caching Strategy**: Multi-level caching with stale-while-revalidate
-- **Batch Processing**: Bulk operations support
-- **Pagination**: Cursor-based pagination for large datasets
+- **In-memory caching** with TTL-based eviction and bounded size
+- **Deduplication** of concurrent requests for the same user ID
+- **Burst-aware rate limiting** per client IP
 
 ---
 
 ## 🔐 Security Features
 
-- Rate limiting per IP
-- Request validation
-- CORS configuration
-- Helmet.js security headers
-- Input sanitization
-- SQL injection prevention
+- Rate limiting per IP with burst window and `Retry-After` responses
+- Request validation (user IDs, required fields, email format)
+- CORS configuration with configurable allowed origins
+- Global error handler that avoids leaking stack traces in production
+- Dependency vulnerability scanning via `pnpm audit` in CI
+
+> Note: this service uses in-memory cache and queue implementations. Helmet.js, response compression, and SQL-injection countermeasures are not implemented (there is no SQL database). Secrets are never hard-coded; configure everything through environment variables.
 
 ---
 
