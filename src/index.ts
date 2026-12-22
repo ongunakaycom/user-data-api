@@ -1,9 +1,9 @@
 import 'dotenv/config';
 import express, { Application, Request, Response, NextFunction } from 'express';
-import cors from 'cors';
 import userRoutes from './routes/userRoutes';
 import cacheRoutes from './routes/cacheRoutes';
 import rateLimiter from './services/rateLimiter';
+import { createCorsMiddleware } from './middleware/cors';
 
 const app: Application = express();
 const PORT = parseInt(process.env.PORT || '3000', 10) || 3000;
@@ -13,12 +13,15 @@ app.set('trust proxy', 'loopback');
 
 // ==================== MIDDLEWARE ====================
 
-// CORS configuration
-app.use(cors({
-  origin: process.env.CORS_ORIGIN || '*',
-  methods: ['GET', 'POST', 'PUT', 'DELETE'],
-  allowedHeaders: ['Content-Type', 'Authorization']
-}));
+// CORS configuration: explicit origin allowlist only (wildcards are ignored).
+// With CORS_ORIGIN unset/empty, no CORS headers are emitted (same-origin only).
+if (process.env.CORS_ORIGIN?.includes('*')) {
+  console.warn('CORS_ORIGIN wildcard entries are ignored; configure explicit origins instead.');
+}
+const corsMiddleware = createCorsMiddleware(process.env.CORS_ORIGIN);
+if (corsMiddleware) {
+  app.use(corsMiddleware);
+}
 
 // Express built-in body parsers (replace body-parser)
 app.use(express.json());
