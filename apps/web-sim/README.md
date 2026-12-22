@@ -30,7 +30,10 @@ pnpm run preview:web        # preview the static dist/
 ```
 
 `apps/web-sim/dist/` is a self-contained static site (relative `base: './'`)
-including `telemetry/*.json`, so it can be hosted from a sub-path.
+including `telemetry/*.json`, so it can be hosted from a sub-path. For
+Cloudflare Pages, `public/_redirects` keeps `/telemetry/*` ahead of the SPA
+fallback and `public/_headers` sets JSON content type plus cache headers;
+`pnpm run verify:pages` checks both files in CI.
 
 ## Scenarios
 

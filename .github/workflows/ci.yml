@@ -13,8 +13,11 @@ permissions:
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       # Version comes from package.json "packageManager" (pnpm@10.34.10).
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
@@ -24,6 +27,7 @@ jobs:
           cache: "pnpm"
       - run: pnpm install --frozen-lockfile
       - run: pnpm run verify:telemetry
+      - run: pnpm run verify:pages
       - run: pnpm run lint
       - run: pnpm run build
       - run: pnpm run test
@@ -32,11 +36,14 @@ jobs:
 
   edge-rust:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: apps/edge-rust
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt

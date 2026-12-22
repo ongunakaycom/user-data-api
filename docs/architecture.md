@@ -15,9 +15,9 @@ Tokio + Axum); the trusted origin is **`apps/api-ts`** (TypeScript + Express).
 |  2. per-IP token bucket   -> 429 + Retry-After  (bounded bucket map)                 |
 |  3. tenant lookup + HMAC-SHA256 over "{timestamp}.{raw_body}" (300s replay window)   |
 |  4. Idempotency-Key dedup + in-flight coalescing (bounded LRU + TTL)                 |
-|       duplicate  -> replay stored 2xx locally (x-edge-dedup: duplicate)              |
-|       concurrent -> wait for leader outcome  (x-edge-dedup: coalesced)               |
-|       fresh      -> forward upstream         (x-edge-dedup: miss)                    |
+|       duplicate  -> 200 replay stored body locally (x-edge-dedup: duplicate)         |
+|       concurrent -> wait for leader, 200 replay      (x-edge-dedup: coalesced)       |
+|       fresh      -> forward upstream                 (x-edge-dedup: miss)            |
 +--------------------------------------------------------------------------------------+
                                       | POST /v1/events (only on fresh key, x-edge-auth-token)
                                       v
@@ -62,8 +62,10 @@ Tokio + Axum); the trusted origin is **`apps/api-ts`** (TypeScript + Express).
    - Fresh key → edge becomes leader, forwards to `api-ts`.
    - Concurrent duplicate → waits on the leader's outcome (coalesced) instead of
      issuing a second upstream request.
-   - Completed 2xx → subsequent retries replay the stored response locally and
-     never reach `api-ts`.
+   - Completed 2xx → subsequent retries replay the stored body locally as
+     **`200 OK`** with `x-edge-dedup: duplicate` and never reach `api-ts`.
+     A concurrent duplicate that coalesces on the leader also returns
+     `200 OK` with `x-edge-dedup: coalesced`.
    - Non-2xx (429/503/401/etc.) → the key is **released** so the client can
      retry; backpressure is never cached as success.
    - The leader runs in a spawned task, so a client disconnect cannot cancel
@@ -147,7 +149,7 @@ Supporting metrics: `dedup_hits_total`, `dedup_misses_total`, `dedup_entries`,
 | DB slow / statement timeout | `writeBatch` throws | batch → `webhook_dlq`, failure metrics increment, next batch continues | replay DLQ after DB recovery |
 | DLQ backend also down | `writeDlq` throws | bounded in-process fallback keeps entries, `dlq_write_failures_total` increments | flush/replay before process restart (not durable) |
 | Edge RSS ≥ 95% `MAX_RSS_MB` | watchdog (250ms) | `503 memory_pressure` + `Retry-After: 1`; readiness `503` | sheds until RSS < 85%; container `mem_limit` is the hard backstop |
-| Duplicate / retried event | Idempotency-Key hit or PK conflict | replay stored 2xx at edge, or `ON CONFLICT DO NOTHING` at DB | — |
+| Duplicate / retried event | Idempotency-Key hit or PK conflict | edge replays stored 2xx body as `200 OK` (`x-edge-dedup: duplicate`/`coalesced`), or DB `ON CONFLICT DO NOTHING` | — |
 | Bad/stale signature | HMAC or timestamp check | `401` (`invalid_signature`, `stale_timestamp`, …) | client re-signs with fresh timestamp |
 | Tenant abuse / bad payload | policy / validation | `403` / `413` / `422` | client fixes request |
 
@@ -232,6 +234,7 @@ Local TypeScript/web checks (no container runtime required):
 ```bash
 pnpm install --frozen-lockfile
 pnpm run verify:telemetry
+pnpm run verify:pages
 pnpm run lint
 pnpm run build
 pnpm run test
@@ -269,5 +272,127 @@ curl -i -X POST http://127.0.0.1:8080/v1/ingest \
   --data-raw "$BODY"
 ```
 
-Repeating the same command returns the stored response with
+Repeating the same command returns `200 OK` with the stored body and
 `x-edge-dedup: duplicate` and does not reach `api-ts`.
+
+## Production & Operations
+
+This repository deliberately runs **two separate production surfaces**. There
+is no always-on Rust/Node/Postgres deployment here, and no paid cloud VMs,
+GCP, or Oracle Cloud resources are provisioned or assumed.
+
+### (a) Always-on Replay Production — Cloudflare Pages
+
+- **Surface:** the static `apps/web-sim/dist` build served by Cloudflare Pages.
+  It is a pure static site (HTML/CSS/JS + pre-generated JSON); there is no
+  server process, database, webhook listener, or secret at runtime.
+- **Build & artifacts:** Cloudflare Pages builds `apps/web-sim` with
+  `pnpm run build:web` (Node 24, pnpm 10) from the frozen lockfile. The
+  deterministic artifacts come from `scripts/export-telemetry.mjs`; they are
+  checked in under `apps/web-sim/public/telemetry/` and checked in CI.
+  `pnpm run verify:telemetry` fails on stale/missing files **and** on any file
+  outside the zero-leak allowlist, and the exporter rejects unexpected object
+  keys and secret-like value patterns. No live telemetry, tenant payload,
+  environment value, or credential is exported.
+- **Routing & cache isolation:** `apps/web-sim/public/_redirects` pins
+  `/telemetry/*` to `/telemetry/:splat 200` **before** the SPA fallback
+  `/* /index.html 200`, so JSON fixtures are never rewritten to `index.html`.
+  `apps/web-sim/public/_headers` serves `/telemetry/*` as
+  `application/json; charset=utf-8` with
+  `Cache-Control: public, max-age=300, s-maxage=3600, stale-while-revalidate=86400`,
+  marks hashed `/assets/*` immutable, and keeps `/index.html` revalidated.
+  `pnpm run verify:pages` enforces this contract in CI.
+- **Always-on SLOs** (operating targets, not a Cloudflare SLA claim; measured
+  by release/config checks today, provider edge analytics when observed):
+  - Static UI + telemetry availability: **99.9%** successful GETs per month
+    for `/`, `/assets/*`, and `/telemetry/*.json` at the edge.
+  - Telemetry integrity: **100%** of main deployments pass
+    `verify:telemetry` with only allowlisted artifacts and zero secret-like
+    content; any drift is a release blocker.
+  - Routing isolation: **0** `/telemetry/*.json` responses ever return the SPA
+    HTML shell; JSON responses carry explicit JSON content type and cache
+    headers.
+  - Cache freshness: mutable JSON/manifest revalidates within **5 minutes**
+    at edge caches; hashed assets may be cached for one year.
+
+### (b) Ephemeral Shadow & Release Gate Production — GitHub Actions
+
+- **Surface:** GitHub Actions on ephemeral `ubuntu-latest` runners. Jobs are
+  bounded by `timeout-minutes: 15`, use only `permissions: contents: read`,
+  and check out with `persist-credentials: false`. No paid cloud VM, GCP,
+  Oracle, long-lived server, or production secret is involved.
+- **Release gate — `.github/workflows/ci.yml`:** runs on PRs to `main`, pushes
+  to `main`, and manual dispatch. It enforces `pnpm install
+  --frozen-lockfile`, `verify:telemetry` (zero-leak allowlist + determinism),
+  `verify:pages`, lint, build, tests, `pnpm audit`, and a clean
+  `git diff --exit-code` for telemetry; the Rust edge job runs
+  `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`,
+  `cargo test --locked`, and `cargo build --locked --release`. Both lockfiles
+  are frozen (`--frozen-lockfile` / `--locked`).
+- **Shadow verification — `.github/workflows/shadow-load.yml`:** manual
+  `workflow_dispatch` run when local Rust/Docker is unavailable. It repeats
+  the locked Rust edge checks and the web-sim build/verify steps, labels the
+  selected scenario in the step summary, and uploads `web-sim-dist` as an
+  artifact with **`retention-days: 3`** (not the 90-day default). It does not
+  deploy, send live traffic, or require repositories/secrets beyond contents
+  read.
+- **Ephemeral SLOs** (targets; no long-running measurement pipeline yet):
+  - **100%** of merges to `main` are gated by the CI workflow with no bypass;
+    required checks must be green before merge.
+  - Release-gate wall time target: **p50 ≤ 10 min, p95 ≤ 20 min** (bounded by
+    the 15-minute per-job timeout; tune from Actions run history).
+  - Shadow-load manual run: starts and completes within **15 minutes**, and
+    **100%** of uploaded artifacts expire after **3 days**.
+  - Security invariants: **0** workflow write permissions, **0** artifacts
+    without short retention, **0** vulnerabilities from `pnpm audit`, **0**
+    stale or non-allowlisted telemetry files at merge time.
+
+### Backpressure & response contract
+
+| Call path / condition | Status | Headers / body | Semantics |
+|---|---|---|---|
+| Fresh signed event forwarded by edge, accepted by `api-ts` | `202 Accepted` | `x-edge-dedup: miss`; body `{accepted:true,status:"queued",...}` | Accepted into the single-process bounded in-memory queue. **Not** a durable Postgres commit; a crash before flush loses buffered events. |
+| Duplicate completed 2xx for same `tenant:Idempotency-Key` | `200 OK` | `x-edge-dedup: duplicate`; stored body | Replayed locally inside edge dedup TTL; no upstream call. |
+| Concurrent duplicate while leader is in flight | `200 OK` (or leader's non-2xx kept) | `x-edge-dedup: coalesced` | Waits for leader outcome; no second upstream forward. |
+| Per-IP token bucket empty | `429 Too Many Requests` | `Retry-After: N` seconds; `code: "rate_limited"` | Bounded bucket map evicts idle/oldest entries; refill at `RATE_LIMIT_REFILL_PER_SEC`. |
+| Edge RSS ≥ 95% `MAX_RSS_MB` | `503 Service Unavailable` | `Retry-After: 1`; `code: "memory_pressure"`; `/readyz` also `503` | Cooperative RSS shedding until RSS < 85%; container `mem_limit` is hard backstop. |
+| `api-ts` queue at `QUEUE_MAX_SIZE` | `503 Service Unavailable` | `Retry-After: 1`; `code: "queue_full"` propagated by edge | All-or-nothing enqueue; edge releases dedup key so retry can succeed. |
+| Upstream down/timeout or upstream 429/503 | `503` / upstream status | `Retry-After` preserved or `1`; `code: "upstream_unavailable"`/`"upstream_timeout"` | Key released, never cached as success. |
+
+### Single-instance bounded in-memory limits
+
+Both runtime services are designed for **one replica** with bounded process
+memory; state is not shared and resets on restart. Running multiple replicas
+multiplies rate/dedup budgets; only the DB primary key
+`(tenant_id, event_id)` with `ON CONFLICT DO NOTHING` remains an authoritative
+idempotency backstop. Redis/Valkey-backed shared state is future work.
+
+| Process | Bound | Default / behavior at limit |
+|---|---|---|
+| `api-ts` queue | `QUEUE_MAX_SIZE` | 10 000 events; `503 queue_full` + `Retry-After: 1`; in-memory only (202 ≠ durable). |
+| `api-ts` batch writer | `BATCH_MAX_EVENTS` / `BATCH_MAX_BYTES` / `BATCH_WINDOW_MS` | 500 events / 4 MiB / 50 ms; flush splits at bound, failed batch → bounded `webhook_dlq` / in-process fallback. |
+| `api-ts` Postgres pool | `DB_POOL_MAX` | 10 connections; bounded wait/timeout → batch failure → DLQ. |
+| `api-ts` `/dlq` | `DLQ_LIST_LIMIT` | 100 by default (max 500 in PgSink); bounded `LIMIT` query/response. |
+| `edge-rust` dedup LRU | `DEDUP_MAX_ENTRIES` / `DEDUP_TTL_SECS` | 10 000 entries / 600 s; LRU eviction + TTL; only 2xx stored. |
+| `edge-rust` rate limits | `RATE_LIMIT_MAX_BUCKETS` / `RATE_LIMIT_BUCKET_IDLE_SECS` | 10 000 buckets / 300 s reading window; idle cleanup then oldest eviction. |
+| `edge-rust` request body | `BODY_LIMIT_BYTES` | 1 MiB; `413 payload_too_large` before HMAC. |
+| `edge-rust` RSS | `MAX_RSS_MB` (soft) | 256 MB; sheds at 95%, recovers below 85%, watchdog 250 ms. |
+
+### Manual GitHub settings (not codified in repo)
+
+The workflows and docs can only enforce what repository settings allow. Before
+merging, an owner with admin access must verify in GitHub:
+
+1. **Settings → Branches → branch protection for `main`:** require pull
+   request, require status checks `build-and-test` and `edge-rust` (from CI),
+   require branches up to date, and disallow bypass including admins.
+2. **Settings → Actions → General:** allow GitHub Actions, default token
+   permissions read-only; do not grant write tokens to this repo's workflows.
+3. **Settings → Pages:** deploy source should be Cloudflare Pages (external),
+   not GitHub Pages, unless intentionally previewing; if using Cloudflare,
+   connect the repo/project with root `apps/web-sim`, build command
+   `pnpm run build:web`, output directory `apps/web-sim/dist`.
+4. **Secrets / environments:** none are required for CI or Shadow Load; do not
+   add tenant secrets, `DATABASE_URL`, or cloud credentials to this repo.
+5. **Actions artifact/log retention** (optional org policy): keep artifact
+   default short; workflow itself sets `retention-days: 3` for `web-sim-dist`.

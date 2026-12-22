@@ -127,7 +127,14 @@ fn error_response(
 }
 
 fn replay(outcome: ForwardOutcome, dedup_label: &str) -> Response {
-    let status = StatusCode::from_u16(outcome.status).unwrap_or(StatusCode::BAD_GATEWAY);
+    let stored = (200..300).contains(&outcome.status);
+    let status = if stored && matches!(dedup_label, "duplicate" | "coalesced") {
+        // Idempotent replay contract: fresh accepted work is 202, duplicates
+        // and coalesced waiters receive 200 with x-edge-dedup set.
+        StatusCode::OK
+    } else {
+        StatusCode::from_u16(outcome.status).unwrap_or(StatusCode::BAD_GATEWAY)
+    };
     let mut builder = Response::builder()
         .status(status)
         .header(header::CONTENT_TYPE, outcome.content_type)
@@ -606,7 +613,7 @@ mod tests {
             .await
             .expect("retry response");
         let (status, headers, _) = body_parts(retry).await;
-        assert_eq!(status, StatusCode::ACCEPTED);
+        assert_eq!(status, StatusCode::OK);
         assert_eq!(headers.get("x-edge-dedup").unwrap(), "duplicate");
         assert_eq!(
             mock.calls.load(Ordering::SeqCst),

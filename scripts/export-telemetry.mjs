@@ -12,7 +12,7 @@
  *
  * Deliberately uses a seeded xorshift PRNG with no runtime randomness.
  */
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -21,6 +21,167 @@ const OUT_DIR = path.join(ROOT, 'apps', 'web-sim', 'public', 'telemetry');
 const SCHEMA_VERSION = 1;
 const GENERATED_AT = '2026-01-15T00:00:00.000Z';
 const GLOBAL_SEED = 0x5eed2026;
+
+// Zero-leak export contract: every emitted JSON object must use only these
+// synthetic, allowlisted keys. No live telemetry, tenant data, env values or
+// credentials can enter the artifacts.
+const ALLOWED_MANIFEST_KEYS = new Set([
+  'schemaVersion',
+  'generator',
+  'source',
+  'deterministic',
+  'generatedAt',
+  'note',
+  'artifacts',
+  'scenarios',
+]);
+const ALLOWED_MANIFEST_SCENARIO_KEYS = new Set([
+  'id',
+  'title',
+  'subtitle',
+  'file',
+  'ticks',
+  'tickSeconds',
+  'totals',
+]);
+const ALLOWED_MANIFEST_TOTALS_KEYS = new Set([
+  'offered',
+  'accepted',
+  'rateLimited',
+  'memoryShed',
+  'queueFull',
+  'dlq',
+  'dedupRatio',
+]);
+const ALLOWED_SCENARIO_KEYS = new Set([
+  'schemaVersion',
+  'id',
+  'title',
+  'subtitle',
+  'description',
+  'seed',
+  'tickSeconds',
+  'ticks',
+  'constants',
+  'totals',
+  'timeline',
+  'events',
+]);
+const ALLOWED_CONSTANTS_KEYS = new Set([
+  'queueCapacity',
+  'dedupMaxEntries',
+  'rateBucketCapacity',
+  'rateRefillPerSec',
+  'activeClientIps',
+  'batchMaxEvents',
+  'batchWindowMs',
+  'dbStatementTimeoutMs',
+  'maxRssMb',
+  'maxBodyBytes',
+  'signatureToleranceSecs',
+]);
+const ALLOWED_TOTALS_KEYS = new Set([
+  'offered',
+  'rateLimited',
+  'memoryShed',
+  'badSignature',
+  'duplicates',
+  'forwardAttempts',
+  'queueFull',
+  'accepted',
+  'inserted',
+  'conflicts',
+  'dlq',
+  'peakQueueDepth',
+  'peakOffered',
+  'peakFlushMs',
+  'peakEdgeRssMb',
+  'dedupRatio',
+  'memoryPressureTicks',
+]);
+const ALLOWED_TIMELINE_KEYS = new Set([
+  'tick',
+  'tSec',
+  'offered',
+  'rateLimited',
+  'memoryShed',
+  'badSignature',
+  'duplicates',
+  'forwardAttempts',
+  'accepted',
+  'queueFull',
+  'queueDepth',
+  'batchEvents',
+  'batchFlushMs',
+  'inserted',
+  'conflicts',
+  'dlq',
+  'dlqTotal',
+  'acceptedTotal',
+  'insertedTotal',
+  'dedupRatio',
+  'dedupEntries',
+  'edgeRssMb',
+  'apiRssMb',
+  'memoryPressure',
+  'dbState',
+]);
+const ALLOWED_EVENT_KEYS = new Set(['tick', 'level', 'stage', 'title', 'detail']);
+const FORBIDDEN_KEY_PATTERN = /(secret|password|passwd|token|authorization|api[_-]?key|database[_-]?url|private[_-]?key)/i;
+const FORBIDDEN_VALUE_PATTERN = /(gho_[A-Za-z0-9]+|github_pat_[A-Za-z0-9_]+|dev-[a-z0-9-]*secret|postgres:\/\/[^\s"]+)/i;
+
+function assertAllowedKeys(label, object, allowed) {
+  if (object === null || typeof object !== 'object' || Array.isArray(object)) {
+    throw new Error(`zero-leak allowlist: ${label} must be an object`);
+  }
+  for (const key of Object.keys(object)) {
+    if (!allowed.has(key)) {
+      throw new Error(`zero-leak allowlist: unexpected key "${key}" in ${label}`);
+    }
+    if (FORBIDDEN_KEY_PATTERN.test(key)) {
+      throw new Error(`zero-leak allowlist: forbidden key "${key}" in ${label}`);
+    }
+  }
+}
+
+function assertNoForbiddenValues(label, value) {
+  if (typeof value === 'string') {
+    if (FORBIDDEN_VALUE_PATTERN.test(value)) {
+      throw new Error(`zero-leak allowlist: forbidden value pattern in ${label}`);
+    }
+    return;
+  }
+  if (Array.isArray(value)) {
+    value.forEach((entry, index) => assertNoForbiddenValues(`${label}[${index}]`, entry));
+    return;
+  }
+  if (value !== null && typeof value === 'object') {
+    for (const [key, entry] of Object.entries(value)) {
+      assertNoForbiddenValues(`${label}.${key}`, entry);
+    }
+  }
+}
+
+function validateArtifacts(manifest, scenarios) {
+  assertAllowedKeys('manifest', manifest, ALLOWED_MANIFEST_KEYS);
+  assertNoForbiddenValues('manifest', manifest);
+  for (const scenario of manifest.scenarios) {
+    assertAllowedKeys(`manifest.scenarios[${scenario.id}]`, scenario, ALLOWED_MANIFEST_SCENARIO_KEYS);
+    assertAllowedKeys(`manifest.scenarios[${scenario.id}].totals`, scenario.totals, ALLOWED_MANIFEST_TOTALS_KEYS);
+  }
+  for (const scenario of scenarios) {
+    assertAllowedKeys(`scenario[${scenario.id}]`, scenario, ALLOWED_SCENARIO_KEYS);
+    assertAllowedKeys(`scenario[${scenario.id}].constants`, scenario.constants, ALLOWED_CONSTANTS_KEYS);
+    assertAllowedKeys(`scenario[${scenario.id}].totals`, scenario.totals, ALLOWED_TOTALS_KEYS);
+    for (const point of scenario.timeline) {
+      assertAllowedKeys(`scenario[${scenario.id}].timeline[${point.tick}]`, point, ALLOWED_TIMELINE_KEYS);
+    }
+    for (const [index, event] of scenario.events.entries()) {
+      assertAllowedKeys(`scenario[${scenario.id}].events[${index}]`, event, ALLOWED_EVENT_KEYS);
+    }
+    assertNoForbiddenValues(`scenario[${scenario.id}]`, scenario);
+  }
+}
 
 /** Small deterministic PRNG (xorshift32). */
 function createRng(seed) {
@@ -489,10 +650,12 @@ async function buildArtifacts() {
   };
   const files = new Map();
   const manifestScenarios = [];
+  const scenarioObjects = [];
 
   for (const definition of SCENARIOS) {
     const scenario = generateScenario(definition);
     const fileName = `${definition.id}.json`;
+    scenarioObjects.push(scenario);
     files.set(fileName, escapeJsonText(scenario));
     manifestScenarios.push({
       id: scenario.id,
@@ -515,16 +678,35 @@ async function buildArtifacts() {
 
   manifest.scenarios = manifestScenarios;
   manifest.artifacts = ['manifest.json', ...files.keys()];
+  validateArtifacts(manifest, scenarioObjects);
   files.set('manifest.json', escapeJsonText(manifest));
   return files;
+}
+
+async function listUnexpectedEntries(allowed) {
+  let entries;
+  try {
+    entries = await readdir(OUT_DIR, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  return entries
+    .map((entry) => entry.name)
+    .filter((name) => !allowed.has(name))
+    .sort();
 }
 
 async function main() {
   const check = process.argv.includes('--check');
   const files = await buildArtifacts();
+  const allowed = new Set(files.keys());
 
   if (check) {
     const problems = [];
+    const unexpected = await listUnexpectedEntries(allowed);
+    for (const name of unexpected) {
+      problems.push(`${name}: not in zero-leak allowlist (remove or run pnpm run export:telemetry)`);
+    }
     for (const [name, expected] of files) {
       const target = path.join(OUT_DIR, name);
       let actual;
@@ -546,11 +728,17 @@ async function main() {
       process.exitCode = 1;
       return;
     }
-    console.log(`Telemetry artifacts are deterministic and up to date (${files.size} files).`);
+    console.log(
+      `Telemetry artifacts are deterministic, allowlisted, and up to date (${files.size} files, zero leaks).`,
+    );
     return;
   }
 
   await mkdir(OUT_DIR, { recursive: true });
+  for (const name of await listUnexpectedEntries(allowed)) {
+    await rm(path.join(OUT_DIR, name), { recursive: true, force: true });
+    console.log(`Removed non-allowlisted telemetry artifact: ${name}`);
+  }
   for (const [name, contents] of files) {
     await writeFile(path.join(OUT_DIR, name), contents, 'utf8');
   }
