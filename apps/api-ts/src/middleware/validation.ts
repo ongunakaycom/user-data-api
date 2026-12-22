@@ -107,6 +107,22 @@ function headerValue(req: Request, name: string): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
+function rawBodyBytes(body: unknown): Buffer {
+  // Express json/raw parsers can expose request bodies as strings, arrays or
+  // Buffers depending on middleware. Narrow explicitly so URL/body parameter
+  // tampering cannot create string-vs-array type confusion.
+  if (typeof body === 'string') {
+    return Buffer.from(body, 'utf8');
+  }
+  if (Array.isArray(body)) {
+    return Buffer.alloc(0);
+  }
+  if (Buffer.isBuffer(body)) {
+    return body;
+  }
+  return Buffer.alloc(0);
+}
+
 function reject(
   res: Response,
   metrics: MetricsRegistry | undefined,
@@ -142,7 +158,7 @@ export function createValidateMiddleware(config: AppConfig, metrics?: MetricsReg
       return;
     }
 
-    const rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    const rawBody = rawBodyBytes(req.body);
     const envelope = validateEnvelope(rawBody);
     if (!envelope.ok) {
       reject(res, metrics, envelope.status, envelope.code, envelope.message);
