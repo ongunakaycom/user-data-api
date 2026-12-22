@@ -97,8 +97,9 @@ export function validateEnvelope(rawBody: Buffer): EnvelopeResult {
 }
 
 function headerValue(req: Request, name: string): string | undefined {
-  const raw = req.headers[name];
-  const value = Array.isArray(raw) ? raw[0] : raw;
+  // Express req.get() returns a single string (duplicate headers are joined)
+  // or undefined, never the string[] shape of req.headers[name].
+  const value = req.get(name);
   if (typeof value !== 'string') {
     return undefined;
   }
