@@ -20,7 +20,9 @@
     "test": "pnpm --filter api-ts test",
     "export:telemetry": "node scripts/export-telemetry.mjs",
     "verify:telemetry": "node scripts/export-telemetry.mjs --check",
-    "verify:pages": "node scripts/verify-pages-config.mjs"
+    "verify:pages": "node scripts/verify-pages-config.mjs",
+    "predeploy": "node scripts/predeploy-gate.mjs",
+    "smoke:pages": "node scripts/smoke-pages.mjs"
   },
   "pnpm": {
     "overrides": {
