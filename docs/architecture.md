@@ -204,7 +204,45 @@ boundary.
 - **Node version**: api-ts requires Node `^22.12.0 || ^24.0.0` (CI and local
   verification use Node 24).
 
-## 7. Local run
+## 7. Simulation UI (`apps/web-sim`)
+
+`apps/web-sim` is a static Vite + TypeScript dashboard that replays
+pre-generated telemetry from `public/telemetry/`. It is intentionally
+deterministic: `scripts/export-telemetry.mjs` uses a seeded xorshift PRNG and
+writes `manifest.json` plus one fixture per scenario; there is no runtime
+randomness at runtime.
+
+| Artifact | Contents |
+|---|---|
+| `manifest.json` | Schema version, fixed generation stamp, artifact list, and scenario summaries. |
+| `black-friday-webhooks.json` | 60-tick webhook storm: 429s, queue saturation, slow DB flush window, one `statement_timeout` batch → `webhook_dlq`, recovery. |
+| `telemetry-fleet-reconnect.json` | 40-tick fleet reconnect: dedup LRU pressure, edge RSS crossing 95% soft cap → `503 memory_pressure` shedding, recovery below 85%. |
+
+The UI renders the same stage vocabulary as the real pipeline (offered →
+edge → HMAC → dedup → forward → queue → batch writer → Postgres/DLQ) with
+charts for offered/accepted/backpressure, queue depth vs capacity, batch flush
+latency vs statement timeout, and RSS vs soft cap. `pnpm run export:telemetry`
+regenerates artifacts; `pnpm run verify:telemetry` (`--check`) fails if the
+checked-in JSON is stale.
+
+## 8. Local run & remote verification
+
+Local TypeScript/web checks (no container runtime required):
+
+```bash
+pnpm install --frozen-lockfile
+pnpm run verify:telemetry
+pnpm run lint
+pnpm run build
+pnpm run test
+pnpm run preview:web   # serve apps/web-sim/dist after build
+```
+
+Rust verification is defined in `.github/workflows/ci.yml` (`edge-rust` job:
+`cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`,
+`cargo test --locked`, `cargo build --locked --release`) and can also be run
+manually with `.github/workflows/shadow-load.yml`. A local run of the full
+container stack is optional:
 
 ```bash
 # Full stack (Postgres + api-ts + edge-rust + Prometheus)

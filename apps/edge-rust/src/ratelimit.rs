@@ -89,6 +89,7 @@ impl RateLimiter {
         }
     }
 
+    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.buckets.lock().len()
     }

@@ -8,7 +8,7 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use axum::{Json, Router};
+use axum::Router;
 use serde_json::json;
 use tracing::{debug, warn};
 
@@ -391,6 +391,7 @@ mod tests {
     use super::*;
     use crate::signature::sign;
     use axum::routing::post as mock_post;
+    use axum::Json;
     use http_body_util::BodyExt;
     use parking_lot::Mutex;
     use std::collections::HashMap;

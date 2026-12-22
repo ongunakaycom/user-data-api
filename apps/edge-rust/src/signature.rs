@@ -35,6 +35,7 @@ impl fmt::Display for SignatureError {
 
 /// Signs `"{timestamp}.{raw_body}"` with HMAC-SHA256.
 /// Returns `sha256=<lowercase hex>`.
+#[cfg(test)]
 pub(crate) fn sign(secret: &str, timestamp: &str, body: &[u8]) -> String {
     let mut mac = HmacSha256::new_from_slice(secret.as_bytes()).expect("hmac accepts any key size");
     mac.update(timestamp.as_bytes());

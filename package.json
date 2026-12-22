@@ -2,31 +2,32 @@
   "name": "user-data-api",
   "version": "2.0.0",
   "private": true,
-  "description": "Global webhook / telemetry ingestion storm pipeline: edge-rust + api-ts",
+  "description": "Global webhook / telemetry ingestion storm pipeline: edge-rust + api-ts + web-sim",
   "packageManager": "pnpm@10.34.10",
   "engines": {
     "node": "^22.12.0 || ^24.0.0"
   },
   "scripts": {
     "dev": "pnpm --filter api-ts dev",
-    "build": "pnpm --filter api-ts build",
+    "dev:web": "pnpm --filter web-sim dev",
+    "build": "pnpm --filter api-ts build && pnpm --filter web-sim build",
+    "build:api": "pnpm --filter api-ts build",
+    "build:web": "pnpm --filter web-sim build",
     "start": "pnpm --filter api-ts start",
-    "clean": "pnpm --filter api-ts clean",
-    "lint": "pnpm --filter api-ts lint",
-    "test": "pnpm --filter api-ts test"
+    "preview:web": "pnpm --filter web-sim preview",
+    "clean": "pnpm --filter api-ts clean && pnpm --filter web-sim clean",
+    "lint": "pnpm --filter api-ts lint && pnpm --filter web-sim lint",
+    "test": "pnpm --filter api-ts test",
+    "export:telemetry": "node scripts/export-telemetry.mjs",
+    "verify:telemetry": "node scripts/export-telemetry.mjs --check"
   },
   "pnpm": {
     "overrides": {
       "body-parser": "^1.20.9",
-      "brace-expansion": "^5.0.12",
-      "lodash": "^4.18.1",
-      "minimatch": "^11.0.8",
-      "picomatch": "^2.3.2",
       "path-to-regexp": "^0.1.13",
+      "picomatch": "^4.0.7",
       "proxy-addr": "^2.0.8",
-      "qs": "^6.16.1",
-      "semver": "^7.8.6",
-      "uuid": "^11.1.1"
+      "qs": "^6.16.1"
     }
   }
 }

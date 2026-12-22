@@ -1,5 +1,6 @@
 packages:
   - apps/api-ts
+  - apps/web-sim
 
 # The Rust edge (apps/edge-rust) is intentionally NOT a pnpm package.
 allowBuilds:

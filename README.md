@@ -13,6 +13,10 @@ falling over under backpressure.
   raw envelope validation, tenant policy, bounded in-memory queue →
   windowed batch writer with idempotent `ON CONFLICT DO NOTHING` SQL, separate
   DLQ, and `/status`, `/dlq`, `/metrics` endpoints.
+- **`apps/web-sim`** — static Vite + TypeScript simulation UI (pnpm workspace)
+  that replays pre-generated telemetry artifacts from
+  `public/telemetry/*.json`; `scripts/export-telemetry.mjs` deterministically
+  generates those fixtures with a seeded PRNG (no runtime randomness).
 - **`deploy/`** — `compose.yml` (Postgres + api-ts + edge-rust + Prometheus) and
   Prometheus scrape config.
 - **`sql/schema.sql`** — `webhook_events` and `webhook_dlq` tables.
@@ -62,18 +66,42 @@ Prerequisites: Node.js `^22.12.0 || ^24.0.0` (CI uses Node 24), pnpm 10, Rust
 
 ```bash
 pnpm install
-pnpm run lint        # tsc --noEmit across api-ts (including tests)
-pnpm run build       # api-ts dist
-pnpm run test        # vitest (validation, policy, queue, batch writer, HTTP)
+pnpm run export:telemetry   # regenerate apps/web-sim/public/telemetry/*.json
+pnpm run verify:telemetry   # fail if committed artifacts are stale
+pnpm run lint               # tsc --noEmit across api-ts and web-sim
+pnpm run build              # api-ts dist + web-sim static dist
+pnpm run test               # vitest (validation, policy, queue, batch writer, HTTP)
+pnpm run dev:web            # Vite dev server for the simulation UI
 
 cd apps/edge-rust
 cargo fmt --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
+cargo build --locked --release
 ```
 
 `api-ts` runs without Postgres by using an in-memory sink when `DATABASE_URL`
 is unset. Copy `.env.example` for all tunables.
+
+If Rust is unavailable locally, delegate edge verification to GitHub Actions:
+`CI` (`.github/workflows/ci.yml`) runs the `edge-rust` job, or trigger the
+manual `Shadow Load` workflow (`.github/workflows/shadow-load.yml`) with
+`gh workflow run shadow-load.yml --ref <branch>`.
+
+## Simulation dashboard (`apps/web-sim`)
+
+The static dashboard loads `manifest.json` plus scenario fixtures from
+`apps/web-sim/public/telemetry/` and replays a fixed timeline of the edge →
+origin → queue → batch-writer path. Two deterministic scenarios are exported:
+
+- `black-friday-webhooks.json` — rate limiting, queue saturation, slow DB
+  window, a `statement_timeout` batch routed to `webhook_dlq`, then recovery.
+- `telemetry-fleet-reconnect.json` — dedup LRU fills and the cooperative edge
+  RSS guard sheds with `503 memory_pressure` before recovering.
+
+The UI uses no runtime randomness and no live telemetry; `pnpm run build:web`
+exported artifacts are checked in and verified in CI with
+`pnpm run verify:telemetry` plus `git diff --exit-code`.
 
 ## Endpoints at a glance
 
