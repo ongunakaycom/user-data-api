@@ -19,7 +19,9 @@ jobs:
           version: 10
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          # Vitest 5 requires Node ^22.12.0 || ^24.0.0 (see vitest package engines).
+          # Node 24 matches the version used for local verification.
+          node-version: "24"
           cache: "pnpm"
       - run: pnpm install --frozen-lockfile
       - run: pnpm run lint

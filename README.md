@@ -8,9 +8,9 @@ A robust, scalable REST API built with TypeScript and Express for managing user 
 
 | Feature | Description |
 |---------|-------------|
-| 🚀 **High Performance** | Redis caching layer for optimized data retrieval |
-| 🔒 **Rate Limiting** | Advanced request throttling to prevent abuse |
-| 📦 **Queue Processing** | Async job processing with Bull/Redis |
+| 🚀 **High Performance** | Bounded in-memory cache with TTL and request coalescing (single instance) |
+| 🔒 **Rate Limiting** | Per-IP fixed-window + burst throttling with `Retry-After` |
+| 📦 **Queue Processing** | Bounded in-memory work queue (single instance) |
 | 🛡️ **Type Safety** | Full TypeScript implementation |
 | 📊 **Scalable Architecture** | Modular design with separation of concerns |
 
@@ -28,8 +28,8 @@ user-data-api/
 │   │   ├── cacheRoutes.ts
 │   │   └── userRoutes.ts
 │   ├── services/        # Core business logic & external services
-│   │   ├── cacheService.ts    # Redis caching operations
-│   │   ├── queueService.ts    # Bull queue management
+│   │   ├── cacheService.ts    # Bounded in-memory cache (TTL, oldest-entry eviction)
+│   │   ├── queueService.ts    # Bounded in-memory work queue
 │   │   ├── rateLimiter.ts     # Request throttling
 │   │   └── userService.ts     # User data operations
 │   ├── types/           # TypeScript type definitions
@@ -41,21 +41,21 @@ user-data-api/
 
 ## 🛠️ Tech Stack
 
-- **Runtime**: Node.js (v18 or higher)
+- **Runtime**: Node.js **v22.12 or higher** (CI and local verification use Node 24; Vitest 5 requires `^22.12.0 || ^24.0.0`)
 - **Language**: TypeScript
 - **Framework**: Express.js
-- **Cache**: In-memory Map (Redis client `ioredis` is installed for a future Redis-backed layer)
-- **Queue**: In-memory queue (Bull is installed for a future Redis-backed layer)
-- **Package Manager**: pnpm
+- **Cache**: Single-instance, in-memory `Map` — bounded to 1000 entries, 60s TTL, oldest-entry eviction (`ioredis` is installed as a placeholder for a future distributed layer but is **not used yet**)
+- **Queue**: Single-instance, in-memory FIFO queue — bounded to 1000 tasks (no Bull/Redis; Bull was removed)
+- **Package Manager**: pnpm (v10)
 - **Build Tool**: TypeScript Compiler (tsc)
 
 ---
 
 ## 📋 Prerequisites
 
-- Node.js (v18 or higher)
-- Redis server (v6 or higher)
-- pnpm (v8 or higher)
+- Node.js **v22.12 or higher** (Node 24 recommended)
+- pnpm v10 or higher
+- Redis/Valkey is **not required** to run this API today; `REDIS_URL` is reserved for a future distributed cache/queue layer
 
 ---
 
@@ -91,7 +91,7 @@ RATE_LIMIT_BURST=5
 RATE_LIMIT_BURST_WINDOW_MS=10000
 ```
 
-Rate limiting and cache TTL are now driven by `RATE_LIMIT_*` environment variables.
+Rate limiting is driven by the `RATE_LIMIT_*` environment variables. Cache TTL (60s) and cache/queue bounds are compile-time defaults in `cacheService.ts`/`queueService.ts` today. `REDIS_URL` is reserved but not consumed yet.
 
 ### Running the Application
 
@@ -130,23 +130,34 @@ pnpm start
 
 ## 💡 Core Services
 
+> **⚠️ Single-instance, in-memory (bounded)**
+>
+> Cache, queue, and rate-limiter state live in the Node.js process memory of **one** instance:
+>
+> | Component | Bound | Eviction / reset |
+> |---|---|---|
+> | Cache (`cacheService.ts`) | 1000 entries max | 60s TTL, oldest-entry eviction; cleared on restart |
+> | Queue (`queueService.ts`) | 1000 pending tasks max | New work is rejected with `Queue full`; drained in FIFO order |
+> | Rate limiter (`rateLimiter.ts`) | One bucket per client IP, cleaned every 5 min | In-process counters; reset on restart |
+>
+> There is **no sharing between replicas** and no Redis/Valkey backing yet. Running multiple instances behind a load balancer gives each replica its own cache, queue, and rate-limit budget. Distributed Redis/Valkey caching, a shared queue, and an edge cache (see `apps/edge-rust` in Phase 2) are required before this service can be horizontally scaled with shared state.
+
 ### Cache Service
-- Redis-based caching layer
-- Automatic cache invalidation
-- Configurable TTL
-- Cache statistics monitoring
+- Single-instance in-memory `Map` with per-entry TTL (60s)
+- Bounded size (1000 entries) with oldest-entry eviction
+- Deduplication of concurrent requests for the same user ID (pending-request coalescing)
+- Cache statistics via `GET /cache/status`
 
 ### Queue Service
-- Background job processing
-- Retry mechanisms
-- Job status tracking
-- Error handling
+- Single-instance in-memory FIFO queue, bounded to 1000 tasks
+- Tasks are rejected with `Queue full` once the bound is reached
+- No persistence: queued work is lost if the process exits
 
 ### Rate Limiter
-- Sliding window algorithm
-- Per-endpoint limits
-- Distributed rate limiting
-- Customizable windows
+- Per-IP fixed window plus a short burst window
+- Configurable via `RATE_LIMIT_*` environment variables
+- Returns `429` with a `Retry-After` header
+- **Not distributed**: counters are per process and not shared across replicas
 
 ---
 
@@ -157,13 +168,16 @@ pnpm start
 pnpm test
 ```
 
+Tests require Node **v22.12+** (Vitest 5 engine requirement). CI runs them on Node 24 with `pnpm install --frozen-lockfile`, `pnpm run lint`, `pnpm run build`, `pnpm run test`, and `pnpm audit`.
+
 ---
 
 ## 📈 Performance Optimizations
 
-- **In-memory caching** with TTL-based eviction and bounded size
-- **Deduplication** of concurrent requests for the same user ID
-- **Burst-aware rate limiting** per client IP
+- **In-memory caching** with TTL-based eviction, bounded to 1000 entries
+- **Deduplication** (singleflight) of concurrent requests for the same user ID
+- **Burst-aware rate limiting** per client IP, with periodic cleanup of inactive IPs
+- Bounds exist so a single instance cannot grow without limit; they are **not** a distributed cache — see the callout under [Core Services](#-core-services)
 
 ---
 
@@ -175,7 +189,7 @@ pnpm test
 - Global error handler that avoids leaking stack traces in production
 - Dependency vulnerability scanning via `pnpm audit` in CI
 
-> Note: this service uses in-memory cache and queue implementations. Helmet.js, response compression, and SQL-injection countermeasures are not implemented (there is no SQL database). Secrets are never hard-coded; configure everything through environment variables.
+> Note: this service uses single-instance, in-memory cache and queue implementations with hard bounds (see the callout under [Core Services](#-core-services)). Helmet.js, response compression, and SQL-injection countermeasures are not implemented (there is no SQL database). Secrets are never hard-coded; configure everything through environment variables.
 
 ---
 
