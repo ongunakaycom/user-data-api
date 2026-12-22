@@ -1,7 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
 
-const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
 declare global {
   namespace Express {
     interface Request {
@@ -15,6 +13,48 @@ export interface ValidatedRequest extends Request {
 }
 
 const ID_REGEX = /^\d+$/;
+
+/**
+ * Linear-time email validation (no backtracking-capable regular expressions).
+ * Rejects whitespace, requires exactly one "@", non-empty local part <= 64
+ * chars, and a dotted domain with non-empty labels and length <= 253 chars.
+ */
+const isValidEmail = (value: string): boolean => {
+  if (value.length < 3 || value.length > 254) {
+    return false;
+  }
+
+  const at = value.indexOf('@');
+  if (at <= 0 || at !== value.lastIndexOf('@')) {
+    return false;
+  }
+
+  const local = value.slice(0, at);
+  const domain = value.slice(at + 1);
+  if (local.length > 64 || domain.length === 0 || domain.length > 253) {
+    return false;
+  }
+
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    // space, tab, LF, VT, FF, CR
+    if (code === 32 || (code >= 9 && code <= 13)) {
+      return false;
+    }
+  }
+
+  if (domain.startsWith('.') || domain.endsWith('.') || !domain.includes('.')) {
+    return false;
+  }
+
+  for (const label of domain.split('.')) {
+    if (label.length === 0) {
+      return false;
+    }
+  }
+
+  return true;
+};
 
 export const validateUserId = (
   req: ValidatedRequest,
@@ -54,7 +94,7 @@ export const validateCreateUser = (
     return;
   }
   const normalizedEmail = email.trim();
-  if (!EMAIL_REGEX.test(normalizedEmail)) {
+  if (!isValidEmail(normalizedEmail)) {
     res.status(400).json({ error: 'Email is required and must be a valid email address' });
     return;
   }
@@ -81,11 +121,16 @@ export const validateUpdateUser = (
   }
 
   if (email !== undefined) {
-    if (typeof email !== 'string' || !EMAIL_REGEX.test(email)) {
+    if (typeof email !== 'string') {
       res.status(400).json({ error: 'Email must be a valid email address' });
       return;
     }
-    updates.email = email.trim().toLowerCase();
+    const normalizedEmail = email.trim();
+    if (!isValidEmail(normalizedEmail)) {
+      res.status(400).json({ error: 'Email must be a valid email address' });
+      return;
+    }
+    updates.email = normalizedEmail.toLowerCase();
   }
 
   req.body = updates;
