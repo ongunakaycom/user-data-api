@@ -51,7 +51,7 @@ jobs:
       - run: pnpm run build:web
       - run: git diff --exit-code -- apps/web-sim/public/telemetry
       - name: Annotate scenario
-        run: echo "Shadow-load scenario: ${{ inputs.scenario }}" >> "$GITHUB_STEP_SUMMARY"
+        run: echo "Shadow-load scenario ${{ inputs.scenario }}" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: web-sim-dist
