@@ -53,6 +53,21 @@ impl Metrics {
             &["reason"],
         )
         .expect("valid metric");
+        // Zero-initialize known reasons so the series is visible on /metrics
+        // (and alertable) before the first signature failure occurs.
+        for reason in [
+            "missing_timestamp",
+            "invalid_timestamp",
+            "stale_timestamp",
+            "missing_signature",
+            "invalid_signature_format",
+            "invalid_signature",
+            "unknown_tenant",
+        ] {
+            signature_failures_total
+                .with_label_values(&[reason])
+                .inc_by(0);
+        }
         let dedup_hits_total = IntCounter::new(
             "dedup_hits_total",
             "Requests with a duplicate or in-flight Idempotency-Key",
