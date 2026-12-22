@@ -11,7 +11,7 @@ hex = "0.4"
 hmac = "0.12"
 lru = "0.16"
 parking_lot = "0.12"
-prometheus = "0.13"
+prometheus = { version = "0.14", default-features = false }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
