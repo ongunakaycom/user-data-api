@@ -336,6 +336,18 @@ GCP, or Oracle Cloud resources are provisioned or assumed.
   artifact with **`retention-days: 3`** (not the 90-day default). It does not
   deploy, send live traffic, or require repositories/secrets beyond contents
   read.
+- **Cloudflare Pages CI/CD — `.github/workflows/deploy-pages.yml`:** runs on
+  pushes to `main` and `workflow_dispatch` with `permissions: contents: read`,
+  `persist-credentials: false`, and production concurrency. `predeploy-gate`
+  runs `pnpm run predeploy` (frozen-lockfile install, `verify:telemetry` with
+  allowlist/schema validation, `verify:pages`, lint, build, Vitest, `pnpm
+  audit`) and uploads `web-sim-dist` (`retention-days: 1`). `deploy-pages`
+  depends on the gate, downloads the artifact, and runs
+  `npx wrangler pages deploy apps/web-sim/dist --project-name user-data-api-sim --branch main`
+  using repo secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+  `smoke-pages` then fetches `/`, `/telemetry/manifest.json`, all scenario
+  JSON files, and a SPA route, checking `200 OK`, JSON content type/schema,
+  and that `/telemetry/*` never falls back to `index.html`. No Docker is used.
 - **Ephemeral SLOs** (targets; no long-running measurement pipeline yet):
   - **100%** of merges to `main` are gated by the CI workflow with no bypass;
     required checks must be green before merge.
@@ -388,11 +400,23 @@ merging, an owner with admin access must verify in GitHub:
    require branches up to date, and disallow bypass including admins.
 2. **Settings → Actions → General:** allow GitHub Actions, default token
    permissions read-only; do not grant write tokens to this repo's workflows.
-3. **Settings → Pages:** deploy source should be Cloudflare Pages (external),
-   not GitHub Pages, unless intentionally previewing; if using Cloudflare,
-   connect the repo/project with root `apps/web-sim`, build command
-   `pnpm run build:web`, output directory `apps/web-sim/dist`.
-4. **Secrets / environments:** none are required for CI or Shadow Load; do not
-   add tenant secrets, `DATABASE_URL`, or cloud credentials to this repo.
+3. **Settings → Pages / Cloudflare Pages:** keep the static site on Cloudflare
+   Pages project `user-data-api-sim` (production branch `main`), not GitHub
+   Pages. Deploys are performed by `deploy-pages.yml`; dashboard Git provider
+   integration is optional if you prefer Cloudflare to build on push, but the
+   GitHub Actions pre-deploy gate must remain the release gate. If connecting
+   Git directly, use root `apps/web-sim`, build command `pnpm run build:web`,
+   output directory `apps/web-sim/dist`.
+4. **Settings → Secrets and variables → Actions:** configure repo secrets
+   `CLOUDFLARE_API_TOKEN` (least-privilege Cloudflare API token with
+   Pages:Edit for the target account) and `CLOUDFLARE_ACCOUNT_ID`. These are
+   only for the Deploy Pages workflow. CI and Shadow Load need no secrets; do
+   not add tenant secrets, `DATABASE_URL`, or broad OAuth tokens to this repo.
 5. **Actions artifact/log retention** (optional org policy): keep artifact
-   default short; workflow itself sets `retention-days: 3` for `web-sim-dist`.
+   default short; workflows themselves set `retention-days: 3` for
+   `web-sim-dist` on Shadow Load and `retention-days: 1` in Deploy Pages.
+6. **Post-deploy smoke check:** Deploy Pages runs `pnpm run smoke:pages`
+   against `https://user-data-api-sim.pages.dev` (or `PAGES_BASE_URL`), or run
+   it manually after a dashboard deploy. It requires `200 OK` for `/`,
+   `/telemetry/manifest.json`, and every scenario JSON, JSON content type,
+   schemaVersion 1, and no SPA fallback on `/telemetry/*`.

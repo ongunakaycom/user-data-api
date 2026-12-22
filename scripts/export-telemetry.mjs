@@ -165,14 +165,38 @@ function assertNoForbiddenValues(label, value) {
 function validateArtifacts(manifest, scenarios) {
   assertAllowedKeys('manifest', manifest, ALLOWED_MANIFEST_KEYS);
   assertNoForbiddenValues('manifest', manifest);
+  if (manifest.schemaVersion !== SCHEMA_VERSION || manifest.deterministic !== true) {
+    throw new Error('telemetry schema: manifest must have schemaVersion=1 and deterministic=true');
+  }
+  const expectedIds = SCENARIOS.map((definition) => definition.id);
+  const scenarioIds = scenarios.map((scenario) => scenario.id);
+  if (JSON.stringify(scenarioIds) !== JSON.stringify(expectedIds)) {
+    throw new Error(`telemetry schema: scenario allowlist mismatch (${scenarioIds.join(', ')})`);
+  }
+  const expectedArtifacts = ['manifest.json', ...expectedIds.map((id) => `${id}.json`)];
+  if (JSON.stringify(manifest.artifacts) !== JSON.stringify(expectedArtifacts)) {
+    throw new Error(`telemetry schema: manifest artifacts mismatch (${manifest.artifacts?.join(', ')})`);
+  }
+  if (manifest.scenarios.length !== scenarios.length) {
+    throw new Error('telemetry schema: manifest scenario count mismatch');
+  }
   for (const scenario of manifest.scenarios) {
     assertAllowedKeys(`manifest.scenarios[${scenario.id}]`, scenario, ALLOWED_MANIFEST_SCENARIO_KEYS);
     assertAllowedKeys(`manifest.scenarios[${scenario.id}].totals`, scenario.totals, ALLOWED_MANIFEST_TOTALS_KEYS);
+    if (scenario.file !== `${scenario.id}.json` || !expectedIds.includes(scenario.id)) {
+      throw new Error(`telemetry schema: unexpected manifest scenario "${scenario.id}"`);
+    }
   }
   for (const scenario of scenarios) {
     assertAllowedKeys(`scenario[${scenario.id}]`, scenario, ALLOWED_SCENARIO_KEYS);
     assertAllowedKeys(`scenario[${scenario.id}].constants`, scenario.constants, ALLOWED_CONSTANTS_KEYS);
     assertAllowedKeys(`scenario[${scenario.id}].totals`, scenario.totals, ALLOWED_TOTALS_KEYS);
+    if (scenario.schemaVersion !== SCHEMA_VERSION) {
+      throw new Error(`telemetry schema: scenario[${scenario.id}] has invalid schemaVersion`);
+    }
+    if (!Array.isArray(scenario.timeline) || scenario.timeline.length !== scenario.ticks) {
+      throw new Error(`telemetry schema: scenario[${scenario.id}] timeline length must equal ticks`);
+    }
     for (const point of scenario.timeline) {
       assertAllowedKeys(`scenario[${scenario.id}].timeline[${point.tick}]`, point, ALLOWED_TIMELINE_KEYS);
     }

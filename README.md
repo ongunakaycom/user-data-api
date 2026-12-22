@@ -148,6 +148,20 @@ provisions paid cloud VMs, GCP, or Oracle Cloud resources.
   scenario label; uploaded `web-sim-dist` artifact uses
   **`retention-days: 3`**. It performs no deployment and sends no live
   traffic.
+- **CI/CD deploy pipeline** (`.github/workflows/deploy-pages.yml`): runs on
+  pushes to `main` and `workflow_dispatch`. The `predeploy-gate` job runs
+  `pnpm run predeploy` (frozen-lockfile install, `verify:telemetry` including
+  allowlist/schema checks, `verify:pages`, lint, build, Vitest, `pnpm audit`)
+  before any deploy step; the `deploy-pages` job downloads the built
+  `apps/web-sim/dist` and runs
+  `npx wrangler pages deploy apps/web-sim/dist --project-name user-data-api-sim --branch main`.
+  The `smoke-pages` job then verifies live `200 OK` for `/`,
+  `/telemetry/manifest.json`, every scenario JSON, and the SPA route fallback,
+  ensuring `/telemetry/*` stays isolated from `index.html`.
+- **Required GitHub Actions secrets** (repo-level, least privilege):
+  `CLOUDFLARE_API_TOKEN` (Cloudflare API token with Pages:Edit for the target
+  account) and `CLOUDFLARE_ACCOUNT_ID`. No tenant secrets or `DATABASE_URL` are
+  used by CI, Shadow Load, or Deploy Pages.
 - **Ephemeral SLO targets:** 100% of merges to `main` gated by green required
   CI checks; release-gate wall time p50 ≤ 10 min / p95 ≤ 20 min (hard 15-min
   per-job timeout); shadow-load runs complete within 15 min; 100% of artifacts
