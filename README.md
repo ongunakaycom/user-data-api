@@ -155,6 +155,9 @@ provisions paid cloud VMs, GCP, or Oracle Cloud resources.
   before any deploy step; the `deploy-pages` job downloads the built
   `apps/web-sim/dist` and runs
   `npx wrangler pages deploy apps/web-sim/dist --project-name user-data-api-sim --branch main`.
+  The job is bound to the GitHub environment `cloudflare-pages` with URL
+  `https://user-data-api-sim.pages.dev/`, so GitHub records each production
+  deployment.
   The `smoke-pages` job then verifies live `200 OK` for `/`,
   `/telemetry/manifest.json`, every scenario JSON, and the SPA route fallback,
   ensuring `/telemetry/*` stays isolated from `index.html`.
