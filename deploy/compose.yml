@@ -1,0 +1,110 @@
+name: user-data-api
+
+# Global webhook / telemetry ingestion stack:
+#   public -> edge-rust (HMAC, Idempotency-Key dedup, token bucket) -> api-ts
+#   (validation, tenant policy, bounded queue -> batch writer) -> postgres
+#   prometheus scrapes /metrics from both edge-rust and api-ts.
+#
+#   docker compose -f deploy/compose.yml up -d --build
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ingest
+      POSTGRES_PASSWORD: ingest
+      POSTGRES_DB: ingest
+    volumes:
+      - ../sql/schema.sql:/docker-entrypoint-initdb.d/001-schema.sql:ro
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ingest -d ingest"]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+    networks: [ingest]
+
+  api-ts:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      DATABASE_URL: postgres://ingest:ingest@postgres:5432/ingest
+      EDGE_AUTH_TOKEN: dev-internal-edge-token
+      TENANT_POLICIES: >-
+        {"acme":{"enabled":true,"allowedEventTypes":["*"],"maxBodyBytes":262144},
+         "globex":{"enabled":true,"allowedEventTypes":["order.created","order.updated","telemetry.*"],"maxBodyBytes":131072}}
+      QUEUE_MAX_SIZE: "20000"
+      BATCH_MAX_EVENTS: "500"
+      BATCH_WINDOW_MS: "50"
+      BATCH_MAX_BYTES: "4194304"
+      DB_STATEMENT_TIMEOUT_MS: "2000"
+      DB_POOL_MAX: "10"
+      MAX_BODY_BYTES: "1048576"
+      DLQ_LIST_LIMIT: "100"
+    expose:
+      - "3000"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/health"]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [ingest]
+
+  edge-rust:
+    build:
+      context: ../apps/edge-rust
+    environment:
+      PORT: "8080"
+      UPSTREAM_URL: http://api-ts:3000
+      EDGE_AUTH_TOKEN: dev-internal-edge-token
+      # Development secrets only; override in production.
+      TENANT_SECRETS: acme:dev-acme-secret,globex:dev-globex-secret
+      SIGNATURE_TOLERANCE_SECS: "300"
+      DEDUP_MAX_ENTRIES: "10000"
+      DEDUP_TTL_SECS: "600"
+      DEDUP_INFLIGHT_TIMEOUT_MS: "10000"
+      RATE_LIMIT_BUCKET_CAPACITY: "500"
+      RATE_LIMIT_REFILL_PER_SEC: "250"
+      RATE_LIMIT_MAX_BUCKETS: "10000"
+      RATE_LIMIT_BUCKET_IDLE_SECS: "300"
+      UPSTREAM_TIMEOUT_MS: "3000"
+      BODY_LIMIT_BYTES: "1048576"
+      MAX_RSS_MB: "256"
+      RUST_LOG: info
+    ports:
+      - "8080:8080"
+    # Hard kernel cap (OOM backstop). The app's cooperative cap is 256 MB
+    # (MAX_RSS_MB), so it sheds with 503 + Retry-After before this is hit.
+    mem_limit: 320m
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/healthz"]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+    depends_on:
+      api-ts:
+        condition: service_healthy
+    networks: [ingest]
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
+    depends_on:
+      - edge-rust
+      - api-ts
+    networks: [ingest]
+
+volumes:
+  pgdata: {}
+
+networks:
+  ingest: {}

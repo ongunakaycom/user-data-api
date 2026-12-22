@@ -1,5 +1,6 @@
 packages:
-  - '.'
+  - apps/api-ts
+
+# The Rust edge (apps/edge-rust) is intentionally NOT a pnpm package.
 allowBuilds:
-  msgpackr-extract: true
   esbuild: true
