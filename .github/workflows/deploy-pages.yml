@@ -40,6 +40,9 @@ jobs:
   deploy-pages:
     needs: predeploy-gate
     runs-on: ubuntu-latest
+    environment:
+      name: cloudflare-pages
+      url: https://user-data-api-sim.pages.dev/
     timeout-minutes: 15
     steps:
       - uses: actions/download-artifact@v4

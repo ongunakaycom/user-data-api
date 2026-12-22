@@ -344,7 +344,11 @@ GCP, or Oracle Cloud resources are provisioned or assumed.
   audit`) and uploads `web-sim-dist` (`retention-days: 1`). `deploy-pages`
   depends on the gate, downloads the artifact, and runs
   `npx wrangler pages deploy apps/web-sim/dist --project-name user-data-api-sim --branch main`
-  using repo secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+  using repo secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. The
+  job targets the GitHub environment `cloudflare-pages` (`url:
+  https://user-data-api-sim.pages.dev/`), which creates a GitHub deployment
+  record visible in the Deployments UI; the environment has no protection
+  rules or extra secrets.
   `smoke-pages` then fetches `/`, `/telemetry/manifest.json`, all scenario
   JSON files, and a SPA route, checking `200 OK`, JSON content type/schema,
   and that `/telemetry/*` never falls back to `index.html`. No Docker is used.
