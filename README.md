@@ -83,7 +83,7 @@ Copy `.env.example` to `.env` and adjust:
 ```env
 PORT=3000
 NODE_ENV=development
-CORS_ORIGIN=*
+CORS_ORIGIN=http://localhost:5173
 REDIS_URL=redis://localhost:6379
 RATE_LIMIT_WINDOW_MS=60000
 RATE_LIMIT_MAX=100
@@ -185,7 +185,7 @@ Tests require Node **v22.12+** (Vitest 5 engine requirement). CI runs them on No
 
 - Rate limiting per IP with burst window and `Retry-After` responses
 - Request validation (user IDs, required fields, email format)
-- CORS configuration with configurable allowed origins
+- CORS configuration with an explicit origin allowlist (`CORS_ORIGIN`, comma-separated; wildcards are ignored and unset means same-origin only)
 - Global error handler that avoids leaking stack traces in production
 - Dependency vulnerability scanning via `pnpm audit` in CI
 
