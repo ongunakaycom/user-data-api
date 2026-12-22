@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "generator": "scripts/export-telemetry.mjs",
+  "source": "Deterministic synthetic model of the edge-rust + api-ts ingestion pipeline",
+  "deterministic": true,
+  "generatedAt": "2026-01-15T00:00:00.000Z",
+  "note": "No live telemetry and no runtime randomness. Regenerate with `pnpm run export:telemetry`.",
+  "artifacts": [
+    "manifest.json",
+    "black-friday-webhooks.json",
+    "telemetry-fleet-reconnect.json"
+  ],
+  "scenarios": [
+    {
+      "id": "black-friday-webhooks",
+      "title": "Black Friday webhook storm",
+      "subtitle": "Retry waves, queue saturation and a database brownout",
+      "file": "black-friday-webhooks.json",
+      "ticks": 60,
+      "tickSeconds": 1,
+      "totals": {
+        "offered": 115943,
+        "accepted": 58436,
+        "rateLimited": 35765,
+        "memoryShed": 0,
+        "queueFull": 10129,
+        "dlq": 462,
+        "dedupRatio": 0.1262
+      }
+    },
+    {
+      "id": "telemetry-fleet-reconnect",
+      "title": "Telemetry fleet reconnect",
+      "subtitle": "Dedup cache fills, edge RSS guard sheds load",
+      "file": "telemetry-fleet-reconnect.json",
+      "ticks": 40,
+      "tickSeconds": 1,
+      "totals": {
+        "offered": 37367,
+        "accepted": 28697,
+        "rateLimited": 2083,
+        "memoryShed": 1754,
+        "queueFull": 0,
+        "dlq": 0,
+        "dedupRatio": 0.1335
+      }
+    }
+  ]
+}

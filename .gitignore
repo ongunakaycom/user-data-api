@@ -41,6 +41,7 @@ Thumbs.db
 # Build output
 dist/
 build/
+target/
 
 # IDE / editor settings
 .vscode/

@@ -1,0 +1,67 @@
+name: Shadow Load
+
+# Manual remote verification for the Rust edge and the static simulation build.
+# Use this when Docker/local Rust is unavailable:
+#   gh workflow run shadow-load.yml --ref <branch>
+on:
+  workflow_dispatch:
+    inputs:
+      scenario:
+        description: "Telemetry scenario to label the remote run with"
+        required: false
+        default: "black-friday-webhooks"
+        type: choice
+        options:
+          - black-friday-webhooks
+          - telemetry-fleet-reconnect
+
+permissions:
+  contents: read
+
+jobs:
+  edge-rust-remote:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: apps/edge-rust
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/edge-rust
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+      - run: cargo build --locked --release
+
+  web-sim-remote:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "pnpm"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run verify:telemetry
+      - run: pnpm run verify:pages
+      - run: pnpm run build:web
+      - run: git diff --exit-code -- apps/web-sim/public/telemetry
+      - name: Annotate scenario
+        run: echo "Shadow-load scenario ${{ inputs.scenario }}" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-sim-dist
+          path: apps/web-sim/dist
+          if-no-files-found: error
+          retention-days: 3

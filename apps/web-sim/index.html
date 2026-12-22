@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="Deterministic simulation dashboard for the edge-rust + api-ts webhook and telemetry ingestion pipeline."
+    />
+    <title>Ingestion Storm Simulator</title>
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <span></span><span></span><span></span>
+          </div>
+          <div>
+            <p class="eyebrow">user-data-api · pipeline lab</p>
+            <h1>Ingestion Storm Simulator</h1>
+            <p class="brand-sub">
+              Pre-computed telemetry replay · edge-rust → api-ts → Postgres / webhook_dlq
+            </p>
+          </div>
+        </div>
+        <div class="topbar-meta">
+          <span class="pill pill-ok" id="manifestBadge">deterministic artifacts</span>
+          <span class="pill" id="manifestStamp">loading…</span>
+          <a class="pill pill-link" href="./telemetry/manifest.json" target="_blank" rel="noreferrer">
+            manifest.json ↗
+          </a>
+        </div>
+      </header>
+
+      <section class="control-bar" aria-label="Scenario and playback controls">
+        <div class="control-group control-scenario">
+          <label for="scenarioSelect">Scenario</label>
+          <select id="scenarioSelect" aria-label="Select simulation scenario"></select>
+        </div>
+        <div class="control-group playback">
+          <button id="btnPlay" class="btn btn-primary" type="button">Pause</button>
+          <button id="btnStep" class="btn" type="button">Step +1</button>
+          <button id="btnRestart" class="btn" type="button">Restart</button>
+          <label class="sr-only" for="speedSelect">Playback speed</label>
+          <select id="speedSelect" aria-label="Playback speed">
+            <option value="0.5">0.5×</option>
+            <option value="1" selected>1×</option>
+            <option value="2">2×</option>
+            <option value="4">4×</option>
+          </select>
+        </div>
+        <div class="control-group scrubber-group">
+          <div class="scrubber-head">
+            <span id="tickLabel">T+00s</span>
+            <span id="tickCounter">0 / 0</span>
+          </div>
+          <input id="scrubber" type="range" min="0" max="0" step="1" value="0" aria-label="Simulation tick" />
+        </div>
+      </section>
+
+      <section class="status-banner status-neutral" id="statusBanner" aria-live="polite">
+        <div class="status-dot" aria-hidden="true"></div>
+        <div>
+          <p class="status-title" id="statusTitle">Loading telemetry…</p>
+          <p class="status-detail" id="statusDetail">
+            Fetching pre-generated JSON artifacts from public/telemetry/.
+          </p>
+        </div>
+      </section>
+
+      <section class="kpi-grid" aria-label="Current tick metrics">
+        <article class="kpi">
+          <p class="kpi-label">Offered load</p>
+          <p class="kpi-value" id="kpiOffered">—</p>
+          <p class="kpi-sub" id="kpiOfferedSub">requests this tick</p>
+        </article>
+        <article class="kpi">
+          <p class="kpi-label">Accepted · 202</p>
+          <p class="kpi-value accent-cyan" id="kpiAccepted">—</p>
+          <p class="kpi-sub" id="kpiAcceptedSub">queued at api-ts</p>
+        </article>
+        <article class="kpi">
+          <p class="kpi-label">Backpressure</p>
+          <p class="kpi-value accent-rose" id="kpiBackpressure">—</p>
+          <p class="kpi-sub" id="kpiBackpressureSub">429 + 503 + memory</p>
+        </article>
+        <article class="kpi">
+          <p class="kpi-label">Signature failures</p>
+          <p class="kpi-value accent-amber" id="kpiSignature">—</p>
+          <p class="kpi-sub" id="kpiSignatureSub">401 rejected at edge</p>
+        </article>
+        <article class="kpi">
+          <p class="kpi-label">Dedup ratio</p>
+          <p class="kpi-value accent-violet" id="kpiDedup">—</p>
+          <p class="kpi-sub" id="kpiDedupSub">cumulative edge hits</p>
+        </article>
+        <article class="kpi">
+          <p class="kpi-label">Queue depth</p>
+          <p class="kpi-value" id="kpiQueue">—</p>
+          <div class="meter"><span id="kpiQueueBar"></span></div>
+          <p class="kpi-sub" id="kpiQueueSub">bounded FIFO</p>
+        </article>
+        <article class="kpi">
+          <p class="kpi-label">Batch flush</p>
+          <p class="kpi-value accent-blue" id="kpiFlush">—</p>
+          <p class="kpi-sub" id="kpiFlushSub">statement timeout 2000 ms</p>
+        </article>
+        <article class="kpi">
+          <p class="kpi-label">Dead-letter queue</p>
+          <p class="kpi-value accent-rose" id="kpiDlq">—</p>
+          <p class="kpi-sub" id="kpiDlqSub">row in webhook_dlq</p>
+        </article>
+        <article class="kpi">
+          <p class="kpi-label">Edge RSS</p>
+          <p class="kpi-value" id="kpiEdgeRss">—</p>
+          <div class="meter meter-edge"><span id="kpiEdgeRssBar"></span></div>
+          <p class="kpi-sub" id="kpiEdgeRssSub">soft cap —</p>
+        </article>
+        <article class="kpi">
+          <p class="kpi-label">api-ts RSS</p>
+          <p class="kpi-value" id="kpiApiRss">—</p>
+          <p class="kpi-sub">process.memoryUsage().rss equivalent</p>
+        </article>
+      </section>
+
+      <section class="panel pipeline-panel" aria-label="Pipeline stage breakdown">
+        <div class="panel-head">
+          <div>
+            <p class="eyebrow">Write path · this tick</p>
+            <h2>Storm pipeline</h2>
+          </div>
+          <p class="panel-note">
+            Counts flow left to right. Amber marks shedding, rose marks origin / storage failure paths.
+          </p>
+        </div>
+        <div class="pipeline" id="pipeline">
+          <article class="stage" data-stage="public">
+            <span class="stage-index">01</span>
+            <div>
+              <p class="stage-name">Public traffic</p>
+              <p class="stage-value">—</p>
+              <p class="stage-sub">offered / tick</p>
+            </div>
+          </article>
+          <article class="stage" data-stage="edge">
+            <span class="stage-index">02</span>
+            <div>
+              <p class="stage-name">Edge guard · 429</p>
+              <p class="stage-value">—</p>
+              <p class="stage-sub">—</p>
+            </div>
+          </article>
+          <article class="stage" data-stage="auth">
+            <span class="stage-index">03</span>
+            <div>
+              <p class="stage-name">HMAC verified</p>
+              <p class="stage-value">—</p>
+              <p class="stage-sub">—</p>
+            </div>
+          </article>
+          <article class="stage" data-stage="dedup">
+            <span class="stage-index">04</span>
+            <div>
+              <p class="stage-name">Idempotency dedup</p>
+              <p class="stage-value">—</p>
+              <p class="stage-sub">—</p>
+            </div>
+          </article>
+          <article class="stage" data-stage="forward">
+            <span class="stage-index">05</span>
+            <div>
+              <p class="stage-name">Forward · api-ts</p>
+              <p class="stage-value">—</p>
+              <p class="stage-sub">—</p>
+            </div>
+          </article>
+          <article class="stage" data-stage="queue">
+            <span class="stage-index">06</span>
+            <div>
+              <p class="stage-name">Bounded queue</p>
+              <p class="stage-value">—</p>
+              <p class="stage-sub">—</p>
+            </div>
+            <div class="meter"><span data-meter="queue"></span></div>
+          </article>
+          <article class="stage" data-stage="writer">
+            <span class="stage-index">07</span>
+            <div>
+              <p class="stage-name">Batch writer</p>
+              <p class="stage-value">—</p>
+              <p class="stage-sub">—</p>
+            </div>
+          </article>
+          <article class="stage" data-stage="storage">
+            <span class="stage-index">08</span>
+            <div>
+              <p class="stage-name">Postgres / DLQ</p>
+              <p class="stage-value">—</p>
+              <p class="stage-sub">—</p>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <section class="chart-grid" aria-label="Timeline charts">
+        <article class="chart-card" data-chart="load">
+          <div class="chart-head">
+            <div>
+              <p class="eyebrow">Load shaping</p>
+              <h3>Offered vs accepted vs backpressure</h3>
+            </div>
+            <div class="chart-legend"></div>
+          </div>
+          <div class="chart-body"></div>
+        </article>
+        <article class="chart-card" data-chart="queue">
+          <div class="chart-head">
+            <div>
+              <p class="eyebrow">Bounded buffering</p>
+              <h3>api-ts queue depth</h3>
+            </div>
+            <div class="chart-legend"></div>
+          </div>
+          <div class="chart-body"></div>
+        </article>
+        <article class="chart-card" data-chart="latency">
+          <div class="chart-head">
+            <div>
+              <p class="eyebrow">Batch flush contract</p>
+              <h3>Flush latency vs statement timeout</h3>
+            </div>
+            <div class="chart-legend"></div>
+          </div>
+          <div class="chart-body"></div>
+        </article>
+        <article class="chart-card" data-chart="memory">
+          <div class="chart-head">
+            <div>
+              <p class="eyebrow">Bounded memory</p>
+              <h3>Edge RSS soft cap · api-ts RSS</h3>
+            </div>
+            <div class="chart-legend"></div>
+          </div>
+          <div class="chart-body"></div>
+        </article>
+      </section>
+
+      <section class="lower-grid">
+        <article class="panel events-panel">
+          <div class="panel-head compact">
+            <div>
+              <p class="eyebrow">Narrative timeline</p>
+              <h2>What the pipeline did</h2>
+            </div>
+            <span class="pill" id="eventCount">0 events</span>
+          </div>
+          <ol class="event-log" id="eventLog"></ol>
+        </article>
+
+        <div class="side-stack">
+          <article class="panel">
+            <div class="panel-head compact">
+              <div>
+                <p class="eyebrow">Scenario briefing</p>
+                <h2 id="briefingTitle">—</h2>
+              </div>
+            </div>
+            <p class="briefing-copy" id="briefingDescription">—</p>
+            <dl class="config-grid" id="configList"></dl>
+          </article>
+          <article class="panel">
+            <div class="panel-head compact">
+              <div>
+                <p class="eyebrow">Pre-generated JSON</p>
+                <h2>Telemetry artifacts</h2>
+              </div>
+            </div>
+            <ul class="artifact-list" id="artifactList"></ul>
+            <p class="panel-note">
+              Replay is deterministic: <code>scripts/export-telemetry.mjs</code> uses a seeded PRNG and
+              writes these files under <code>public/telemetry/</code>. The UI never invents
+              telemetry with browser randomness at runtime.
+            </p>
+          </article>
+        </div>
+      </section>
+
+      <footer class="footer">
+        <p>
+          Static Vite + TypeScript island · data source:
+          <code>apps/web-sim/public/telemetry/*.json</code> · regenerate with
+          <code>pnpm run export:telemetry</code>
+        </p>
+      </footer>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

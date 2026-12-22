@@ -1,34 +1,26 @@
 {
   "name": "user-data-api",
-  "version": "1.0.0",
-  "description": "Express.js API with caching, rate limiting, and async processing",
-  "main": "dist/index.js",
-  "type": "commonjs",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Global webhook / telemetry ingestion storm pipeline: edge-rust + api-ts + web-sim",
   "packageManager": "pnpm@10.34.10",
   "engines": {
     "node": "^22.12.0 || ^24.0.0"
   },
   "scripts": {
-    "dev": "node --watch src/index.ts",
-    "build": "tsc",
-    "start": "node dist/index.js",
-    "clean": "rm -rf dist",
-    "rebuild": "pnpm run clean && pnpm run build",
-    "lint": "tsc --noEmit",
-    "test": "node --experimental-require-module node_modules/vitest/vitest.mjs run"
-  },
-  "dependencies": {
-    "dotenv": "^18.0.10",
-    "express": "^4.18.2",
-    "cors": "^2.8.5",
-    "ioredis": "^5.3.2"
-  },
-  "devDependencies": {
-    "@types/cors": "^2.8.13",
-    "@types/express": "^4.17.17",
-    "@types/node": "^24.0.0",
-    "typescript": "^5.1.6",
-    "vitest": "^5.1.2"
+    "dev": "pnpm --filter api-ts dev",
+    "dev:web": "pnpm --filter web-sim dev",
+    "build": "pnpm --filter api-ts build && pnpm --filter web-sim build",
+    "build:api": "pnpm --filter api-ts build",
+    "build:web": "pnpm --filter web-sim build",
+    "start": "pnpm --filter api-ts start",
+    "preview:web": "pnpm --filter web-sim preview",
+    "clean": "pnpm --filter api-ts clean && pnpm --filter web-sim clean",
+    "lint": "pnpm --filter api-ts lint && pnpm --filter web-sim lint",
+    "test": "pnpm --filter api-ts test",
+    "export:telemetry": "node scripts/export-telemetry.mjs",
+    "verify:telemetry": "node scripts/export-telemetry.mjs --check",
+    "verify:pages": "node scripts/verify-pages-config.mjs"
   },
   "pnpm": {
     "overrides": {

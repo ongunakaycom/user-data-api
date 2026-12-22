@@ -5,6 +5,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -12,18 +13,44 @@ permissions:
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       # Version comes from package.json "packageManager" (pnpm@10.34.10).
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           # Vitest 5 requires Node ^22.12.0 || ^24.0.0 (see vitest package engines).
-          # Node 24 matches the version used for local verification.
           node-version: "24"
           cache: "pnpm"
       - run: pnpm install --frozen-lockfile
+      - run: pnpm run verify:telemetry
+      - run: pnpm run verify:pages
       - run: pnpm run lint
       - run: pnpm run build
       - run: pnpm run test
       - run: pnpm audit
+      - run: git diff --exit-code -- apps/web-sim/public/telemetry
+
+  edge-rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: apps/edge-rust
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/edge-rust
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+      - run: cargo build --locked --release

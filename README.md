@@ -1,228 +1,203 @@
-# 📊 User Data API - High-Performance User Management System
+# Global Webhook / Telemetry Ingestion Storm Pipeline
 
-A robust, scalable REST API built with TypeScript and Express for managing user data with advanced caching, rate limiting, and queue processing capabilities. This API demonstrates enterprise-grade backend architecture patterns and best practices.
+A scaffolded backend architecture for absorbing bursty, untrusted webhook and
+telemetry traffic and writing it to Postgres without losing idempotency or
+falling over under backpressure.
 
----
+- **`apps/edge-rust`** — public ingest edge (Rust + Tokio + Axum): HMAC-SHA256
+  signature verification with replay window, `Idempotency-Key` dedup with
+  in-flight coalescing, per-IP token-bucket rate limiting with `429` +
+  `Retry-After`, backpressure propagation, cooperative RSS shedding, and
+  Prometheus metrics.
+- **`apps/api-ts`** — internal origin (TypeScript + Express, pnpm workspace):
+  raw envelope validation, tenant policy, bounded in-memory queue →
+  windowed batch writer with idempotent `ON CONFLICT DO NOTHING` SQL, separate
+  DLQ, and `/status`, `/dlq`, `/metrics` endpoints.
+- **`apps/web-sim`** — static Vite + TypeScript simulation UI (pnpm workspace)
+  that replays pre-generated telemetry artifacts from
+  `public/telemetry/*.json`; `scripts/export-telemetry.mjs` deterministically
+  generates those fixtures with a seeded PRNG (no runtime randomness).
+- **`deploy/`** — `compose.yml` (Postgres + api-ts + edge-rust + Prometheus) and
+  Prometheus scrape config.
+- **`sql/schema.sql`** — `webhook_events` and `webhook_dlq` tables.
 
-## ✨ Key Features
+Full write/read path, backpressure matrix, queue-to-batch-writer contract, and
+honest limits are documented in **[`docs/architecture.md`](docs/architecture.md)**.
 
-| Feature | Description |
-|---------|-------------|
-| 🚀 **High Performance** | Bounded in-memory cache with TTL and request coalescing (single instance) |
-| 🔒 **Rate Limiting** | Per-IP fixed-window + burst throttling with `Retry-After` |
-| 📦 **Queue Processing** | Bounded in-memory work queue (single instance) |
-| 🛡️ **Type Safety** | Full TypeScript implementation |
-| 📊 **Scalable Architecture** | Modular design with separation of concerns |
-
----
-
-## 🏗️ Architecture
-
-```
-user-data-api/
-├── src/
-│   ├── controllers/     # Request handlers & business logic
-│   │   ├── cacheController.ts
-│   │   └── userController.ts
-│   ├── routes/          # API route definitions
-│   │   ├── cacheRoutes.ts
-│   │   └── userRoutes.ts
-│   ├── services/        # Core business logic & external services
-│   │   ├── cacheService.ts    # Bounded in-memory cache (TTL, oldest-entry eviction)
-│   │   ├── queueService.ts    # Bounded in-memory work queue
-│   │   ├── rateLimiter.ts     # Request throttling
-│   │   └── userService.ts     # User data operations
-│   ├── types/           # TypeScript type definitions
-│   │   └── user.ts
-│   └── index.ts         # Application entry point
-```
-
----
-
-## 🛠️ Tech Stack
-
-- **Runtime**: Node.js **v22.12 or higher** (CI and local verification use Node 24; Vitest 5 requires `^22.12.0 || ^24.0.0`)
-- **Language**: TypeScript
-- **Framework**: Express.js
-- **Cache**: Single-instance, in-memory `Map` — bounded to 1000 entries, 60s TTL, oldest-entry eviction (`ioredis` is installed as a placeholder for a future distributed layer but is **not used yet**)
-- **Queue**: Single-instance, in-memory FIFO queue — bounded to 1000 tasks (no Bull/Redis; Bull was removed)
-- **Package Manager**: pnpm (v10)
-- **Build Tool**: TypeScript Compiler (tsc)
-
----
-
-## 📋 Prerequisites
-
-- Node.js **v22.12 or higher** (Node 24 recommended)
-- pnpm v10 or higher
-- Redis/Valkey is **not required** to run this API today; `REDIS_URL` is reserved for a future distributed cache/queue layer
-
----
-
-## 🚀 Getting Started
-
-### Installation
+## Quickstart
 
 ```bash
-# Clone the repository
-git clone https://github.com/ongunakaycom/user-data-api.git
-cd user-data-api
+docker compose -f deploy/compose.yml up -d --build
+curl -s http://127.0.0.1:8080/healthz
+curl -s http://127.0.0.1:8080/metrics
+```
 
-# Install dependencies
+Send a signed event (development secret `dev-acme-secret`):
+
+```bash
+TENANT=acme; SECRET=dev-acme-secret; KEY=key-123
+TS=$(date +%s); BODY='{"type":"order.created","data":{"orderId":123}}'
+SIG="sha256=$(printf '%s.%s' "$TS" "$BODY" | openssl dgst -sha256 -hmac "$SECRET" -r | cut -d' ' -f1)"
+curl -i -X POST http://127.0.0.1:8080/v1/ingest \
+  -H "content-type: application/json" \
+  -H "x-tenant-id: $TENANT" \
+  -H "idempotency-key: $KEY" \
+  -H "x-webhook-timestamp: $TS" \
+  -H "x-webhook-signature: $SIG" \
+  --data-raw "$BODY"
+```
+
+Send the same request again: the edge replays `200 OK` with the stored body
+and `x-edge-dedup: duplicate` without calling `api-ts`.
+
+Inspect the pipeline:
+
+```bash
+curl -s http://127.0.0.1:8080/metrics      # dedup_ratio, rss_bytes, ...
+docker compose -f deploy/compose.yml exec api-ts wget -qO- http://127.0.0.1:3000/status
+docker compose -f deploy/compose.yml exec api-ts wget -qO- http://127.0.0.1:3000/metrics   # queue_depth, batch_flush_ms, rss_bytes
+docker compose -f deploy/compose.yml exec api-ts wget -qO- http://127.0.0.1:3000/dlq
+```
+
+## Local development
+
+Prerequisites: Node.js `^22.12.0 || ^24.0.0` (CI uses Node 24), pnpm 10, Rust
+(toolchain stable) for the edge.
+
+```bash
 pnpm install
+pnpm run export:telemetry   # regenerate apps/web-sim/public/telemetry/*.json
+pnpm run verify:telemetry   # fail if stale or outside zero-leak allowlist
+pnpm run verify:pages       # check Cloudflare Pages routing/headers contract
+pnpm run lint               # tsc --noEmit across api-ts and web-sim
+pnpm run build              # api-ts dist + web-sim static dist
+pnpm run test               # vitest (validation, policy, queue, batch writer, HTTP)
+pnpm run dev:web            # Vite dev server for the simulation UI
 
-# Set up environment variables
-cp .env.example .env
-# Edit .env with your configuration
+cd apps/edge-rust
+cargo fmt --check
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --locked
+cargo build --locked --release
 ```
 
-### Configuration
+`api-ts` runs without Postgres by using an in-memory sink when `DATABASE_URL`
+is unset. Copy `.env.example` for all tunables.
 
-Copy `.env.example` to `.env` and adjust:
+If Rust is unavailable locally, delegate edge verification to GitHub Actions:
+`CI` (`.github/workflows/ci.yml`) runs the `edge-rust` job, or trigger the
+manual `Shadow Load` workflow (`.github/workflows/shadow-load.yml`) with
+`gh workflow run shadow-load.yml --ref <branch>`.
 
-```env
-PORT=3000
-NODE_ENV=development
-CORS_ORIGIN=http://localhost:5173
-REDIS_URL=redis://localhost:6379
-RATE_LIMIT_WINDOW_MS=60000
-RATE_LIMIT_MAX=100
-RATE_LIMIT_BURST=5
-RATE_LIMIT_BURST_WINDOW_MS=10000
-```
+## Simulation dashboard (`apps/web-sim`)
 
-Rate limiting is driven by the `RATE_LIMIT_*` environment variables. Cache TTL (60s) and cache/queue bounds are compile-time defaults in `cacheService.ts`/`queueService.ts` today. `REDIS_URL` is reserved but not consumed yet.
+The static dashboard loads `manifest.json` plus scenario fixtures from
+`apps/web-sim/public/telemetry/` and replays a fixed timeline of the edge →
+origin → queue → batch-writer path. Two deterministic scenarios are exported:
 
-### Running the Application
+- `black-friday-webhooks.json` — rate limiting, queue saturation, slow DB
+  window, a `statement_timeout` batch routed to `webhook_dlq`, then recovery.
+- `telemetry-fleet-reconnect.json` — dedup LRU fills and the cooperative edge
+  RSS guard sheds with `503 memory_pressure` before recovering.
 
-```bash
-# Development mode with hot reload
-pnpm dev
+The UI uses no runtime randomness and no live telemetry; `pnpm run build:web`
+exported artifacts are checked in and verified in CI with
+`pnpm run verify:telemetry` plus `git diff --exit-code`.
 
-# Build for production
-pnpm build
+## Production & Operations
 
-# Production mode
-pnpm start
-```
+This repository has two deliberately separate production surfaces. Neither
+provisions paid cloud VMs, GCP, or Oracle Cloud resources.
 
----
+### (a) Always-on Replay Production — Cloudflare Pages
 
-## 📡 API Endpoints
+- Serves the static `apps/web-sim/dist` UI (HTML/CSS/JS + pre-generated JSON)
+  from Cloudflare Pages. There is no always-on Rust/Node/Postgres server,
+  webhook listener, database, or runtime secret in this surface.
+- Telemetry artifacts are deterministically exported by
+  `scripts/export-telemetry.mjs` (`pnpm run export:telemetry`) and committed
+  under `apps/web-sim/public/telemetry/`. CI runs `pnpm run verify:telemetry`,
+  which fails on stale files **or any file outside the zero-leak allowlist**;
+  the exporter also rejects unexpected JSON keys and secret-like values.
+- `apps/web-sim/public/_redirects` pins `/telemetry/*` ahead of the SPA
+  fallback (`/* /index.html 200`) so JSON fixtures are never served as
+  `index.html`. `apps/web-sim/public/_headers` sends JSON as
+  `application/json` with explicit cache headers (`max-age=300`,
+  `stale-while-revalidate`), immutable hashed assets, and revalidated
+  `index.html`; `pnpm run verify:pages` enforces this.
+- **Always-on SLO targets** (not a provider SLA): 99.9% monthly edge
+  availability for the static UI and `/telemetry/*.json`; 100% of main
+  deployments pass deterministic allowlist export with zero secret-like
+  content; 0 telemetry JSON URLs ever rewritten to the SPA shell; mutable
+  telemetry revalidates within 5 minutes.
 
-### User Routes
-| Method | Endpoint | Description | Rate Limited |
-|--------|----------|-------------|--------------|
-| GET | `/users` | List all users | Yes |
-| GET | `/users/:id` | Get user by ID | Yes |
-| POST | `/users` | Create new user | Yes |
-| PUT | `/users/:id` | Update user | Yes |
-| DELETE | `/users/:id` | Delete user | Yes |
+### (b) Ephemeral Shadow & Release Gate Production — GitHub Actions
 
-### Cache Routes
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| GET | `/cache/status` | Get cache statistics |
-| DELETE | `/cache` | Clear entire cache |
-| DELETE | `/cache/:key` | Clear specific cache key |
+- Ephemeral `ubuntu-latest` runners only, bounded by `timeout-minutes: 15`,
+  with minimal `permissions: contents: read` and
+  `persist-credentials: false` checkout. No paid cloud VM, GCP, Oracle,
+  long-lived server, or production secret is used.
+- **Release gate** (`.github/workflows/ci.yml`): runs on PRs/pushes to `main`
+  and manual dispatch; enforces `pnpm install --frozen-lockfile`,
+  `verify:telemetry`, `verify:pages`, lint, build, test, `pnpm audit`, clean
+  `git diff --exit-code` for telemetry, plus Rust `cargo fmt --check`,
+  `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked`,
+  and `cargo build --locked --release`.
+- **Shadow verification** (`.github/workflows/shadow-load.yml`): manual
+  `workflow_dispatch` re-run of the locked Rust edge and web-sim build with a
+  scenario label; uploaded `web-sim-dist` artifact uses
+  **`retention-days: 3`**. It performs no deployment and sends no live
+  traffic.
+- **Ephemeral SLO targets:** 100% of merges to `main` gated by green required
+  CI checks; release-gate wall time p50 ≤ 10 min / p95 ≤ 20 min (hard 15-min
+  per-job timeout); shadow-load runs complete within 15 min; 100% of artifacts
+  expire within 3 days; 0 write permissions, 0 stale/non-allowlisted
+  telemetry artifacts, 0 `pnpm audit` vulnerabilities at merge.
 
----
+### Backpressure & status semantics
 
-## 💡 Core Services
+| Condition | Response | Meaning |
+|---|---|---|
+| Fresh event accepted by `api-ts` | `202 Accepted` (`x-edge-dedup: miss`) | Queued in **single-instance, in-memory** bounded queue; not yet committed to Postgres. |
+| Retried duplicate after a 2xx | `200 OK` (`x-edge-dedup: duplicate`) | Replayed from bounded edge dedup LRU/TTL; no upstream call. |
+| Concurrent duplicate | `200 OK` (`x-edge-dedup: coalesced`) | Waits on leader outcome; no second upstream call. Non-2xx leader results are preserved. |
+| Per-IP token bucket empty | `429 Too Many Requests` + `Retry-After: N` | Bounded rate-limit buckets; refill at `RATE_LIMIT_REFILL_PER_SEC`. |
+| Edge RSS ≥ 95% `MAX_RSS_MB` | `503 Service Unavailable` + `Retry-After: 1` (`memory_pressure`) | Cooperative RSS shedding until < 85%; `/readyz` also `503`; container `mem_limit` is the hard backstop. |
+| `api-ts` queue full | `503 Service Unavailable` + `Retry-After: 1` (`queue_full`) | All-or-nothing enqueue; edge releases dedup key for retry. |
+| Upstream down/slow | `503` + `Retry-After` (`upstream_unavailable`/`upstream_timeout`) | Key released; backpressure is never cached as success. |
 
-> **⚠️ Single-instance, in-memory (bounded)**
->
-> Cache, queue, and rate-limiter state live in the Node.js process memory of **one** instance:
->
-> | Component | Bound | Eviction / reset |
-> |---|---|---|
-> | Cache (`cacheService.ts`) | 1000 entries max | 60s TTL, oldest-entry eviction; cleared on restart |
-> | Queue (`queueService.ts`) | 1000 pending tasks max | New work is rejected with `Queue full`; drained in FIFO order |
-> | Rate limiter (`rateLimiter.ts`) | One bucket per client IP, cleaned every 5 min | In-process counters; reset on restart |
->
-> There is **no sharing between replicas** and no Redis/Valkey backing yet. Running multiple instances behind a load balancer gives each replica its own cache, queue, and rate-limit budget. Distributed Redis/Valkey caching, a shared queue, and an edge cache (see `apps/edge-rust` in Phase 2) are required before this service can be horizontally scaled with shared state.
+### Single-instance bounded in-memory limits
 
-### Cache Service
-- Single-instance in-memory `Map` with per-entry TTL (60s)
-- Bounded size (1000 entries) with oldest-entry eviction
-- Deduplication of concurrent requests for the same user ID (pending-request coalescing)
-- Cache statistics via `GET /cache/status`
+Both services assume **one replica**; state is process-local, bounded, and lost
+on restart. Multiple replicas multiply rate/dedup budgets; the database primary
+key `(tenant_id, event_id)` with `ON CONFLICT DO NOTHING` remains the
+authoritative idempotency backstop. Shared state (Redis/Valkey) is future work.
 
-### Queue Service
-- Single-instance in-memory FIFO queue, bounded to 1000 tasks
-- Tasks are rejected with `Queue full` once the bound is reached
-- No persistence: queued work is lost if the process exits
+| Component | Default bound | Behavior at limit |
+|---|---|---|
+| `api-ts` queue | `QUEUE_MAX_SIZE=10000` | `503 queue_full` + `Retry-After: 1`; 202 is not durable. |
+| `api-ts` batch writer | `BATCH_MAX_EVENTS=500`, `BATCH_MAX_BYTES=4 MiB`, `BATCH_WINDOW_MS=50` | Flush splits at bound; failed batches go to bounded `webhook_dlq` / fallback. |
+| `api-ts` DB pool / `/dlq` | `DB_POOL_MAX=10`, `DLQ_LIST_LIMIT=100` | Pool wait/timeout → DLQ; `/dlq` query is `LIMIT`-bounded. |
+| `edge-rust` dedup LRU | `DEDUP_MAX_ENTRIES=10000`, `DEDUP_TTL_SECS=600` | LRU eviction + TTL; only 2xx stored. |
+| `edge-rust` rate limits | `RATE_LIMIT_MAX_BUCKETS=10000`, idle 300 s | Idle cleanup then oldest bucket eviction. |
+| `edge-rust` body / RSS | `BODY_LIMIT_BYTES=1 MiB`, `MAX_RSS_MB=256` | `413 payload_too_large`; RSS shedding at 95%, recover below 85%. |
 
-### Rate Limiter
-- Per-IP fixed window plus a short burst window
-- Configurable via `RATE_LIMIT_*` environment variables
-- Returns `429` with a `Retry-After` header
-- **Not distributed**: counters are per process and not shared across replicas
+See [`docs/architecture.md`](docs/architecture.md#production--operations) for
+the full Production & Operations contract and manual GitHub settings checklist.
 
----
+## Endpoints at a glance
 
-## 🧪 Testing
+| Service | Endpoint | Purpose |
+|---|---|---|
+| edge-rust | `POST /v1/ingest` | Public signed + deduped + rate-limited ingest |
+| edge-rust | `GET /healthz`, `/readyz`, `/metrics` | Health, readiness, Prometheus metrics |
+| api-ts | `POST /v1/events` | Internal origin endpoint called by the edge |
+| api-ts | `GET /status`, `/dlq`, `/metrics`, `/health`, `/ready` | Status, DLQ view, Prometheus metrics, health |
 
-```bash
-# Run unit tests (vitest)
-pnpm test
-```
+## Important limits
 
-Tests require Node **v22.12+** (Vitest 5 engine requirement). CI runs them on Node 24 with `pnpm install --frozen-lockfile`, `pnpm run lint`, `pnpm run build`, `pnpm run test`, and `pnpm audit`.
-
----
-
-## 📈 Performance Optimizations
-
-- **In-memory caching** with TTL-based eviction, bounded to 1000 entries
-- **Deduplication** (singleflight) of concurrent requests for the same user ID
-- **Burst-aware rate limiting** per client IP, with periodic cleanup of inactive IPs
-- Bounds exist so a single instance cannot grow without limit; they are **not** a distributed cache — see the callout under [Core Services](#-core-services)
-
----
-
-## 🔐 Security Features
-
-- Rate limiting per IP with burst window and `Retry-After` responses
-- Request validation (user IDs, required fields, email format)
-- CORS configuration with an explicit origin allowlist (`CORS_ORIGIN`, comma-separated; wildcards are ignored and unset means same-origin only)
-- Global error handler that avoids leaking stack traces in production
-- Dependency vulnerability scanning via `pnpm audit` in CI
-
-> Note: this service uses single-instance, in-memory cache and queue implementations with hard bounds (see the callout under [Core Services](#-core-services)). Helmet.js, response compression, and SQL-injection countermeasures are not implemented (there is no SQL database). Secrets are never hard-coded; configure everything through environment variables.
-
----
-
-## 🤝 Contributing
-
-Contributions are welcome! Please follow these steps:
-
-1. Fork the repository
-2. Create a feature branch (`git checkout -b feature/AmazingFeature`)
-3. Commit changes (`git commit -m 'Add AmazingFeature'`)
-4. Push to branch (`git push origin feature/AmazingFeature`)
-5. Open a Pull Request
-
----
-
-## 📄 License
-
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
-
----
-
-## 📬 Contact & Support
-
-**Ongun Akay** - Senior Full-Stack Developer
-
-- 🌐 **Website**: [ongunakay.com](https://ongunakay.com)
-- 💼 **LinkedIn**: [linkedin.com/in/ongunakay](https://linkedin.com/in/ongunakay)
-- 🧑‍💻 **GitHub**: [github.com/ongunakaycom](https://github.com/ongunakaycom)
-- 📧 **Email**: [info@ongunakay.com](mailto:info@ongunakay.com)
-
----
-
-## 🙏 Acknowledgments
-
-- Inspired by enterprise API design patterns
-- Thanks to the open-source community for amazing tools
+- Edge dedup/rate-limit state is **per replica**; the database primary key
+  `(tenant_id, event_id)` with `ON CONFLICT DO NOTHING` is the authoritative
+  idempotency backstop.
+- The `api-ts` queue and writer are in-memory: `202` means accepted into the
+  queue, not durably committed. See `docs/architecture.md` for failure modes.

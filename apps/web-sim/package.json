@@ -1,0 +1,20 @@
+{
+  "name": "web-sim",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Static simulation UI for the webhook/telemetry ingestion storm pipeline, backed by pre-generated deterministic telemetry artifacts",
+  "scripts": {
+    "export:telemetry": "node ../../scripts/export-telemetry.mjs",
+    "verify:telemetry": "node ../../scripts/export-telemetry.mjs --check",
+    "dev": "node ../../scripts/export-telemetry.mjs && vite",
+    "build": "node ../../scripts/export-telemetry.mjs && tsc --noEmit && vite build",
+    "lint": "tsc --noEmit",
+    "preview": "vite preview",
+    "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\""
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "vite": "^8.4.5"
+  }
+}
