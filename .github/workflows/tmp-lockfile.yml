@@ -1,5 +1,7 @@
 name: Tmp Lockfile
-on: workflow_dispatch
+on:
+  push:
+    branches: [chore/prometheus-0.14]
 permissions:
   contents: read
 jobs:
