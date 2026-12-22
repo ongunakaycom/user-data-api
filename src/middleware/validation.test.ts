@@ -62,6 +62,25 @@ describe('validation middleware', () => {
       expect(res.statusCode).toBe(400);
     });
 
+    it('rejects pathological long inputs without backtracking', () => {
+      const evil = '!@!.'.repeat(20_000); // 80k chars, would stress a backtracking regex
+      const req: MockReq = { params: {}, body: { name: 'A', email: evil } };
+      const res = mockRes();
+      const started = Date.now();
+      validateCreateUser(req as any, res as any, () => {});
+      expect(res.statusCode).toBe(400);
+      expect(Date.now() - started).toBeLessThan(100);
+    });
+
+    it('rejects emails with inner whitespace or malformed domains', () => {
+      for (const email of ['a b@example.com', 'a@example', 'a@.com', 'a@example.', '@example.com', 'a@b..c']) {
+        const req: MockReq = { params: {}, body: { name: 'A', email } };
+        const res = mockRes();
+        validateCreateUser(req as any, res as any, () => {});
+        expect(res.statusCode, email).toBe(400);
+      }
+    });
+
     it('accepts and normalizes valid input', () => {
       const req: MockReq = { params: {}, body: { name: '  John ', email: 'JOHN@Example.COM' } };
       const res = mockRes();
@@ -84,6 +103,13 @@ describe('validation middleware', () => {
       res = mockRes();
       validateUpdateUser(req as any, res as any, () => {});
       expect(res.statusCode).toBe(400);
+    });
+
+    it('normalizes a valid email update', () => {
+      const req: MockReq = { params: {}, body: { email: '  JANE@Example.COM ' } };
+      const res = mockRes();
+      validateUpdateUser(req as any, res as any, () => {});
+      expect(req.body).toEqual({ email: 'jane@example.com' });
     });
 
     it('passes through only provided fields', () => {
