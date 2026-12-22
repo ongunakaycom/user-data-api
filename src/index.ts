@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import express, { Application, Request, Response, NextFunction } from 'express';
 import cors from 'cors';
 import userRoutes from './routes/userRoutes';
@@ -5,7 +6,10 @@ import cacheRoutes from './routes/cacheRoutes';
 import rateLimiter from './services/rateLimiter';
 
 const app: Application = express();
-const PORT = process.env.PORT || 3000;
+const PORT = parseInt(process.env.PORT || '3000', 10) || 3000;
+
+// Trust proxy (e.g. behind a reverse proxy) so req.ip reflects the real client.
+app.set('trust proxy', 'loopback');
 
 // ==================== MIDDLEWARE ====================
 
@@ -40,13 +44,18 @@ app.use((req: Request, res: Response, next: NextFunction) => {
   
   if (rateLimiter.isRateLimited(clientIp)) {
     const { remaining, burstRemaining } = rateLimiter.getRemainingRequests(clientIp);
+    const retryAfter = rateLimiter.getRetryAfter(clientIp);
+
+    if (retryAfter > 0) {
+      res.set('Retry-After', String(retryAfter));
+    }
     
     res.status(429).json({
       error: 'Too Many Requests',
       message: 'Rate limit exceeded. Please try again later.',
       remainingRequests: remaining,
       remainingBurst: burstRemaining,
-      retryAfter: '60 seconds'
+      retryAfter: `${retryAfter} seconds`
     });
     return;
   }
@@ -115,8 +124,9 @@ app.use((err: Error, req: Request, res: Response, next: NextFunction) => {
   }
   
   // Default error
-  res.status(500).json({ 
-    error: 'Internal Server Error',
+  const status = (err as { statusCode?: number }).statusCode || 500;
+  res.status(status).json({ 
+    error: status === 500 ? 'Internal Server Error' : 'Request Error',
     message: process.env.NODE_ENV === 'development' ? err.message : undefined
   });
 });
