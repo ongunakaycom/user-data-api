@@ -3,6 +3,8 @@
   "version": "2.0.0",
   "private": true,
   "description": "Global webhook / telemetry ingestion storm pipeline: edge-rust + api-ts + web-sim",
+  "author": "Ongun Akay",
+  "license": "MIT",
   "packageManager": "pnpm@10.34.10",
   "engines": {
     "node": "^22.12.0 || ^24.0.0"
