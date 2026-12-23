@@ -1,5 +1,11 @@
 # Global Webhook / Telemetry Ingestion Storm Pipeline
 
+![CI](https://img.shields.io/github/actions/workflow/status/ongunakaycom/user-data-api/ci.yml?branch=main&label=ci)
+![Rust edge](https://img.shields.io/github/actions/workflow/status/ongunakaycom/user-data-api/ci.yml?branch=main&label=edge-rust)
+![Deploy Pages](https://img.shields.io/github/actions/workflow/status/ongunakaycom/user-data-api/deploy-pages.yml?branch=main&label=deploy-pages)
+![License](https://img.shields.io/github/license/ongunakaycom/user-data-api)
+![Topics](https://img.shields.io/github/topics/ongunakaycom/user-data-api)
+
 A scaffolded backend architecture for absorbing bursty, untrusted webhook and
 telemetry traffic and writing it to Postgres without losing idempotency or
 falling over under backpressure.
