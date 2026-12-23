@@ -59,6 +59,30 @@ docker compose -f deploy/compose.yml exec api-ts wget -qO- http://127.0.0.1:3000
 docker compose -f deploy/compose.yml exec api-ts wget -qO- http://127.0.0.1:3000/dlq
 ```
 
+## Agent-ready contract
+
+Coding agents (Claude Code, Codex, Copilot, Antigravity) and browser/HTTP
+agents operate under the binding contract in **[`AGENTS.md`](AGENTS.md)**:
+deterministic verification gate (`pnpm run predeploy` covers telemetry,
+Cloudflare Pages routing/headers, lint, build, test, audit), zero-leak
+telemetry allowlist, Cloudflare Pages `_redirects`/`_headers` isolation, and
+backpressure/idempotency invariants. GitHub Copilot Agents inherit the same
+contract via `.github/copilot-instructions.md`.
+
+Agent surfaces:
+
+- **`docs/openapi.yaml`** — OpenAPI 3.1 ingest contract for `edge-rust`
+  (`POST /v1/ingest`, `/healthz`, `/readyz`, `/metrics`) and `api-ts`
+  (`POST /v1/events`, `/status`, `/dlq`).
+- **`apps/web-sim/src/agent/webMcp.ts`** — WebMCP tools registered via
+  `navigator.modelContext`: `list_telemetry_scenarios`,
+  `select_telemetry_scenario`, `inspect_pipeline_step`.
+- **`apps/web-sim/public/llms.txt`** — static agent discovery (manifest +
+  scenario JSON endpoints, OpenAPI contract).
+- Governance: `SECURITY.md` (private vulnerability reporting), `CONTRIBUTING.md`
+  (predeploy gate + `cargo clippy --locked`), `CODEOWNERS` (edge-rust,
+  api-ts, web-sim, `.github/`).
+
 ## Local development
 
 Prerequisites: Node.js `^22.12.0 || ^24.0.0` (CI uses Node 24), pnpm 10, Rust
@@ -104,6 +128,14 @@ The UI uses no runtime randomness and no live telemetry; `pnpm run build:web`
 exported artifacts are checked in and verified in CI with
 `pnpm run verify:telemetry` plus `git diff --exit-code`.
 
+Browser agents (Chromium WebMCP) can control the simulation directly via
+`navigator.modelContext`: list scenarios, select a scenario, and inspect any
+deterministic pipeline step (dedup ratio, RSS bytes, queue depth, DLQ count,
+HTTP status breakdown). HTML controls carry stable `data-agent-*` attributes
+(`scenario-selector`, `timeline-scrubber`, `play-pause-toggle`,
+`edge-metrics-panel`, `origin-queue-panel`, `dlq-panel`, `status-summary`)
+for Playwright/headless automation.
+
 ## Production & Operations
 
 This repository has two deliberately separate production surfaces. Neither
@@ -119,12 +151,15 @@ provisions paid cloud VMs, GCP, or Oracle Cloud resources.
   under `apps/web-sim/public/telemetry/`. CI runs `pnpm run verify:telemetry`,
   which fails on stale files **or any file outside the zero-leak allowlist**;
   the exporter also rejects unexpected JSON keys and secret-like values.
-- `apps/web-sim/public/_redirects` pins `/telemetry/*` ahead of the SPA
-  fallback (`/* /index.html 200`) so JSON fixtures are never served as
-  `index.html`. `apps/web-sim/public/_headers` sends JSON as
-  `application/json` with explicit cache headers (`max-age=300`,
-  `stale-while-revalidate`), immutable hashed assets, and revalidated
-  `index.html`; `pnpm run verify:pages` enforces this.
+- `apps/web-sim/public/_redirects` pins `/telemetry/*`, `/llms.txt`, and
+  `/openapi.yaml` ahead of the SPA fallback (`/* /index.html 200`) so static
+  agent-discovery files and JSON fixtures are never served as `index.html`.
+  `apps/web-sim/public/_headers` sends JSON as `application/json` and pinned
+  text files as `text/plain; charset=utf-8` with `X-Content-Type-Options:
+  nosniff`, explicit cache headers (`max-age=300`, `stale-while-revalidate`),
+  immutable hashed assets, revalidated `index.html`, plus strict CSP,
+  `Permissions-Policy: tools=(self)`, and `Referrer-Policy` on `/*`;
+  `pnpm run verify:pages` enforces this.
 - **Always-on SLO targets** (not a provider SLA): 99.9% monthly edge
   availability for the static UI and `/telemetry/*.json`; 100% of main
   deployments pass deterministic allowlist export with zero secret-like
@@ -159,8 +194,9 @@ provisions paid cloud VMs, GCP, or Oracle Cloud resources.
   `https://user-data-api-sim.pages.dev/`, so GitHub records each production
   deployment.
   The `smoke-pages` job then verifies live `200 OK` for `/`,
-  `/telemetry/manifest.json`, every scenario JSON, and the SPA route fallback,
-  ensuring `/telemetry/*` stays isolated from `index.html`.
+  `/llms.txt` (`text/plain` agent discovery, never rewritten to the SPA
+  shell), `/telemetry/manifest.json`, every scenario JSON, and the SPA route
+  fallback, ensuring `/telemetry/*` stays isolated from `index.html`.
 - **Required GitHub Actions secrets** (repo-level, least privilege):
   `CLOUDFLARE_API_TOKEN` (Cloudflare API token with Pages:Edit for the target
   account) and `CLOUDFLARE_ACCOUNT_ID`. No tenant secrets or `DATABASE_URL` are
@@ -210,6 +246,14 @@ the full Production & Operations contract and manual GitHub settings checklist.
 | edge-rust | `GET /healthz`, `/readyz`, `/metrics` | Health, readiness, Prometheus metrics |
 | api-ts | `POST /v1/events` | Internal origin endpoint called by the edge |
 | api-ts | `GET /status`, `/dlq`, `/metrics`, `/health`, `/ready` | Status, DLQ view, Prometheus metrics, health |
+
+## Release & metadata
+
+- `v1.0.0` — first tagged release; agent-ready surfaces (AGENTS.md, WebMCP
+  tools, llms.txt, OpenAPI contract, governance files).
+- GitHub topics: `rust`, `axum`, `tokio`, `typescript`, `pnpm`, `nodejs`,
+  `webhooks`, `backpressure`, `idempotency`, `prometheus`, `cloudflare-pages`,
+  `webmcp`, `rate-limiting`, `cors`.
 
 ## Important limits
 
