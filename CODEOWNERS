@@ -1,0 +1,20 @@
+# CODEOWNERS — repository hygiene for coding agents and reviewers
+#
+# Route repository areas to the owning team. Replace `@ongunakaycom` with the
+# actual GitHub team (e.g. @org/team-name) in Settings → Code owners.
+
+# Public ingest edge (Rust + Tokio + Axum)
+/apps/edge-rust/ @ongunakaycom
+
+# Internal origin (TypeScript + Express)
+/apps/api-ts/ @ongunakaycom
+
+# Static Vite + TypeScript replay UI (Cloudflare Pages)
+/apps/web-sim/ @ongunakaycom
+
+# CI/CD, Pages config, and agent contracts
+/.github/ @ongunakaycom
+/scripts/ @ongunakaycom
+/docs/ @ongunakaycom
+/sql/ @ongunakaycom
+/deploy/ @ongunakaycom

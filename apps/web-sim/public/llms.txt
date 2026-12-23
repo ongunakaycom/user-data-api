@@ -1,0 +1,19 @@
+# Global Webhook / Telemetry Ingestion Storm Pipeline (Simulation Surface)
+
+> Deterministic replay dashboard for `ongunakaycom/user-data-api`: a Rust (Tokio/Axum) ingest edge + TypeScript (Express) batch-writing origin backed by Postgres idempotency (`ON CONFLICT DO NOTHING`) and bounded DLQ fallback.
+
+## Machine-Readable Telemetry Endpoints (Static JSON, Zero-Leak Allowlisted)
+- Manifest: https://user-data-api-sim.pages.dev/telemetry/manifest.json
+- Scenario 1 (Rate limit, queue saturation, DB statement_timeout -> DLQ, recovery): https://user-data-api-sim.pages.dev/telemetry/black-friday-webhooks.json
+- Scenario 2 (Dedup LRU saturation, cooperative RSS shedding 503 memory_pressure, recovery): https://user-data-api-sim.pages.dev/telemetry/telemetry-fleet-reconnect.json
+
+## Agent Tools (WebMCP via navigator.modelContext)
+- list_telemetry_scenarios — Return the deterministic telemetry replay manifest (scenarios, storm phases, and bounds).
+- select_telemetry_scenario — Switch active simulation scenario (black-friday-webhooks or telemetry-fleet-reconnect).
+- inspect_pipeline_step — Seek to a deterministic timeline step index and return edge-rust + api-ts metrics.
+
+## Architecture & Source
+- Repository: https://github.com/ongunakaycom/user-data-api
+- Agent contract: https://github.com/ongunakaycom/user-data-api/blob/main/AGENTS.md
+- Full Architecture & Backpressure Contract: https://github.com/ongunakaycom/user-data-api/blob/main/docs/architecture.md
+- OpenAPI ingest contract: https://user-data-api-sim.pages.dev/openapi.yaml

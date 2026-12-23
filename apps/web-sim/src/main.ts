@@ -1,4 +1,5 @@
 import './styles.css';
+import { registerSimWebMcpTools, type SimulationController } from './agent/webMcp';
 
 interface ManifestScenario {
   id: string;
@@ -149,6 +150,62 @@ let currentTick = 0;
 let playing = false;
 let speed = 1;
 let timer: number | undefined;
+
+/** WebMCP-controllable simulation surface exposed to navigator.modelContext. */
+const simController: SimulationController = {
+  getManifest: () => manifest,
+  loadScenario: async (scenarioId: string) => {
+    const entry = manifest?.scenarios.find((item) => item.id === scenarioId) ?? manifest?.scenarios[0];
+    if (!entry || !manifest) return null;
+    pause();
+    const loaded = await fetchJson<Scenario>(`./telemetry/${entry.file}`);
+    scenario = loaded;
+    currentTick = 0;
+    updateBriefing(loaded);
+    update();
+    return {
+      id: loaded.id,
+      title: loaded.title,
+      ticks: loaded.ticks,
+      tickSeconds: loaded.tickSeconds,
+      totals: loaded.totals,
+      constants: loaded.constants,
+    };
+  },
+  setPlaybackStep(stepIndex: number) {
+    if (!scenario) return null;
+    pause();
+    currentTick = Math.min(scenario.timeline.length - 1, Math.max(0, stepIndex));
+    update();
+    return this.getCurrentSnapshot();
+  },
+  getCurrentSnapshot: () => {
+    if (!scenario || !manifest) return null;
+    const point = scenario.timeline[currentTick];
+    if (!point) return null;
+    return {
+      scenarioId: scenario.id,
+      tick: point.tick,
+      tSec: point.tSec,
+      point,
+      dedupRatio: point.dedupRatio,
+      queueDepth: point.queueDepth,
+      queueCapacity: scenario.constants.queueCapacity,
+      edgeRssMb: point.edgeRssMb,
+      maxRssMb: scenario.constants.maxRssMb,
+      memoryPressure: point.memoryPressure,
+      dlq: point.dlq,
+      dlqTotal: point.dlqTotal,
+      rateLimited: point.rateLimited,
+      memoryShed: point.memoryShed,
+      queueFull: point.queueFull,
+      accepted: point.accepted,
+      inserted: point.inserted,
+      batchFlushMs: point.batchFlushMs,
+      dbState: point.dbState,
+    };
+  },
+};
 
 function qs<T extends HTMLElement>(selector: string): T {
   const element = document.querySelector<T>(selector);
@@ -801,6 +858,7 @@ async function boot(): Promise<void> {
       return;
     }
     await loadScenario(first.id, true);
+    registerSimWebMcpTools(simController);
   } catch (error) {
     showFatal(error instanceof Error ? error : new Error(String(error)));
   }

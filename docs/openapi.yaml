@@ -1,0 +1,394 @@
+openapi: 3.1.0
+info:
+  title: user-data-api Ingest Contract
+  version: 1.0.0
+  description: |
+    Machine-readable contract for the `ongunakaycom/user-data-api` ingestion pipeline.
+
+    Two services:
+
+    - **edge-rust** (public): HMAC-SHA256 signed webhook ingestion with replay
+      window, per-IP token buckets, Idempotency-Key dedup/coalescing, cooperative
+      RSS shedding, Prometheus metrics.
+    - **api-ts** (internal origin): envelope validation, tenant policy, bounded
+      in-memory queue, windowed idempotent batch writer, bounded DLQ.
+
+    `202 Accepted` means queued in memory — NOT durably committed to Postgres.
+servers:
+  - url: http://127.0.0.1:8080
+    description: edge-rust public ingest edge (:8080)
+  - url: http://127.0.0.1:3000
+    description: api-ts internal origin (:3000)
+
+paths:
+  /v1/ingest:
+    post:
+      summary: Public webhook/telemetry ingestion
+      description: |
+        Signed, rate-limited, deduplicated ingestion. Only `2xx` upstream outcomes
+        are cached in the dedup LRU; `429`/`503` outcomes release the key so retries
+        succeed after recovery.
+      operationId: edgeIngest
+      tags: [edge-rust, ingest]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+            example:
+              type: order.created
+              data:
+                orderId: 123
+      parameters:
+        - $ref: '#/components/parameters/X-Tenant-Id'
+        - $ref: '#/components/parameters/Idempotency-Key'
+        - $ref: '#/components/parameters/X-Webhook-Timestamp'
+        - $ref: '#/components/parameters/X-Webhook-Signature'
+      responses:
+        '200':
+          description: Dedup replay / coalesced duplicate (stored body, no upstream call)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  accepted:
+                    type: boolean
+                    example: true
+                  status:
+                    type: string
+                    enum: [queued, duplicate, coalesced]
+                    example: duplicate
+                  x-edge-dedup:
+                    type: string
+                    enum: [duplicate, coalesced]
+                    example: duplicate
+        '202':
+          description: Accepted into api-ts bounded in-memory queue (not durable)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  accepted:
+                    type: boolean
+                    example: true
+                  status:
+                    type: string
+                    enum: [queued]
+                    example: queued
+                  x-edge-dedup:
+                    type: string
+                    enum: [miss]
+                    example: miss
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '413':
+          $ref: '#/components/responses/EntityTooLarge'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /healthz:
+    get:
+      summary: edge-rust liveness
+      operationId: edgeHealthz
+      tags: [edge-rust, observability]
+      responses:
+        '200':
+          description: Edge is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+
+  /readyz:
+    get:
+      summary: edge-rust readiness (503 under memory pressure)
+      operationId: edgeReadyz
+      tags: [edge-rust, observability]
+      responses:
+        '200':
+          description: Edge is ready
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /metrics:
+    get:
+      summary: Prometheus metrics (edge-rust and api-ts)
+      operationId: getMetrics
+      tags: [observability]
+      responses:
+        '200':
+          description: Prometheus text exposition
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: |
+                  # HELP dedup_ratio Gauge
+                  # TYPE dedup_ratio gauge
+                  dedup_ratio 0.73
+
+  /v1/events:
+    post:
+      summary: Forwarded webhook ingestion (internal origin)
+      description: |
+        api-ts accepts events forwarded by edge-rust. Envelope validation, tenant
+        policy, bounded queue (`202` / `503 queue_full`), then windowed idempotent
+        batch writer (`ON CONFLICT DO NOTHING` on `(tenant_id, event_id)`).
+      operationId: apiPostEvents
+      tags: [api-ts, ingest]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                type:
+                  type: string
+                  example: order.created
+                data:
+                  type: object
+                id:
+                  type: string
+                  example: evt_123
+                occurredAt:
+                  type: string
+                  format: date-time
+        x-edge-auth-token:
+          type: string
+      parameters:
+        - in: header
+          name: x-edge-auth-token
+          required: true
+          schema:
+            type: string
+          description: Shared edge→origin auth token (when EDGE_AUTH_TOKEN is set)
+      responses:
+        '202':
+          description: Accepted into bounded in-memory queue (not durable)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  accepted:
+                    type: boolean
+                    example: true
+                  status:
+                    type: string
+                    enum: [queued]
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/EntityTooLarge'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /status:
+    get:
+      summary: api-ts queue & writer status
+      operationId: apiStatus
+      tags: [api-ts, observability]
+      responses:
+        '200':
+          description: Queue depth/capacity and writer totals
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  queue_depth:
+                    type: integer
+                    example: 42
+                  queue_capacity:
+                    type: integer
+                    example: 10000
+                  batches_total:
+                    type: integer
+                    example: 7
+                  events_written_total:
+                    type: integer
+                    example: 3140
+                  inserted_total:
+                    type: integer
+                    example: 3108
+                  duplicates_total:
+                    type: integer
+                    example: 32
+                  dlq_total:
+                    type: integer
+                    example: 0
+                  sink:
+                    type: string
+                    example: memory
+                  uptime_ms:
+                    type: integer
+                    example: 123456
+
+  /dlq:
+    get:
+      summary: Bounded view of the dead-letter queue
+      description: |
+        DLQ listing is bounded by `DLQ_LIST_LIMIT` (max 500 in PgSink). Failed
+        batches only — never events rejected before enqueue.
+      operationId: apiDlq
+      tags: [api-ts, observability]
+      parameters:
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 100
+          description: Max DLQ rows to return (capped by DLQ_LIST_LIMIT)
+      responses:
+        '200':
+          description: Bounded DLQ rows
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:
+                      type: integer
+                    tenant_id:
+                      type: string
+                    event_id:
+                      type: string
+                    event_type:
+                      type: string
+                    reason:
+                      type: string
+                    error:
+                      type: string
+                    payload:
+                      type: object
+                      nullable: true
+                    failed_at:
+                      type: string
+                      format: date-time
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+components:
+  schemas: {}
+  parameters:
+    X-Tenant-Id:
+      name: x-tenant-id
+      in: header
+      required: true
+      schema:
+        type: string
+      description: Tenant identifier; secret looked up from TENANT_SECRETS.
+    Idempotency-Key:
+      name: idempotency-key
+      in: header
+      required: true
+      schema:
+        type: string
+      description: Client-supplied idempotency key; dedup keyed by `tenant:Idempotency-Key`.
+    X-Webhook-Timestamp:
+      name: x-webhook-timestamp
+      in: header
+      required: true
+      schema:
+        type: integer
+        description: Unix seconds; must be within SIGNATURE_TOLERANCE_SECS (default 300s).
+    X-Webhook-Signature:
+      name: x-webhook-signature
+      in: header
+      required: true
+      schema:
+        type: string
+      description: `sha256=<hex>` over "{timestamp}.{raw body}" using the tenant secret.
+  responses:
+    Unauthorized:
+      description: Bad or stale signature, unknown tenant, or missing edge auth token
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              code:
+                type: string
+                enum: [invalid_signature, stale_timestamp, unknown_tenant, missing_edge_auth_token]
+              message:
+                type: string
+    TooManyRequests:
+      description: Per-IP token bucket empty
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              code:
+                type: string
+                example: rate_limited
+              retry_after:
+                type: integer
+                example: 1
+    EntityTooLarge:
+      description: Request body exceeds BODY_LIMIT_BYTES
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              code:
+                type: string
+                example: payload_too_large
+    Forbidden:
+      description: Tenant disabled or event type not allowed
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              code:
+                type: string
+                enum: [unknown_tenant, disabled, event_type_not_allowed]
+              message:
+                type: string
+    UnprocessableEntity:
+      description: Invalid envelope (type/data shape)
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              code:
+                type: string
+                example: invalid_envelope
+              message:
+                type: string
+    ServiceUnavailable:
+      description: Backpressure — queue_full, memory_pressure, upstream_unavailable, upstream_timeout
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              code:
+                type: string
+                enum: [queue_full, memory_pressure, upstream_unavailable, upstream_timeout]
+              retry_after:
+                type: integer
+                example: 1

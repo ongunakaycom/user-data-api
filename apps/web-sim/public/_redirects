@@ -2,5 +2,8 @@
 # 1. Keep deterministic telemetry JSON as static assets. This must stay ahead
 #    of the SPA fallback so /telemetry/*.json is never rewritten to index.html.
 /telemetry/* /telemetry/:splat 200
-# 2. SPA fallback for application routes only.
+# 2. Static agent-discovery files must also bypass the SPA fallback.
+/llms.txt /llms.txt 200
+/openapi.yaml /openapi.yaml 200
+# 3. SPA fallback for application routes only.
 /* /index.html 200
