@@ -36,12 +36,12 @@
       <section class="control-bar" aria-label="Scenario and playback controls">
         <div class="control-group control-scenario">
           <label for="scenarioSelect">Scenario</label>
-          <select id="scenarioSelect" aria-label="Select simulation scenario"></select>
+          <select id="scenarioSelect" aria-label="Select simulation scenario" data-agent-role="scenario-selector"></select>
         </div>
         <div class="control-group playback">
-          <button id="btnPlay" class="btn btn-primary" type="button">Pause</button>
-          <button id="btnStep" class="btn" type="button">Step +1</button>
-          <button id="btnRestart" class="btn" type="button">Restart</button>
+          <button id="btnPlay" class="btn btn-primary" type="button" aria-label="Toggle playback" data-agent-role="play-pause-toggle">Pause</button>
+          <button id="btnStep" class="btn" type="button" aria-label="Step forward one tick">Step +1</button>
+          <button id="btnRestart" class="btn" type="button" aria-label="Restart simulation">Restart</button>
           <label class="sr-only" for="speedSelect">Playback speed</label>
           <select id="speedSelect" aria-label="Playback speed">
             <option value="0.5">0.5×</option>
@@ -55,11 +55,11 @@
             <span id="tickLabel">T+00s</span>
             <span id="tickCounter">0 / 0</span>
           </div>
-          <input id="scrubber" type="range" min="0" max="0" step="1" value="0" aria-label="Simulation tick" />
+          <input id="scrubber" type="range" min="0" max="0" step="1" value="0" aria-label="Simulation tick" data-agent-role="timeline-scrubber" />
         </div>
       </section>
 
-      <section class="status-banner status-neutral" id="statusBanner" aria-live="polite">
+      <section class="status-banner status-neutral" id="statusBanner" aria-live="polite" data-agent-role="status-summary">
         <div class="status-dot" aria-hidden="true"></div>
         <div>
           <p class="status-title" id="statusTitle">Loading telemetry…</p>
@@ -143,7 +143,7 @@
               <p class="stage-sub">offered / tick</p>
             </div>
           </article>
-          <article class="stage" data-stage="edge">
+          <article class="stage" data-stage="edge" data-agent-role="edge-metrics-panel">
             <span class="stage-index">02</span>
             <div>
               <p class="stage-name">Edge guard · 429</p>
@@ -175,7 +175,7 @@
               <p class="stage-sub">—</p>
             </div>
           </article>
-          <article class="stage" data-stage="queue">
+          <article class="stage" data-stage="queue" data-agent-role="origin-queue-panel">
             <span class="stage-index">06</span>
             <div>
               <p class="stage-name">Bounded queue</p>
@@ -192,7 +192,7 @@
               <p class="stage-sub">—</p>
             </div>
           </article>
-          <article class="stage" data-stage="storage">
+          <article class="stage" data-stage="storage" data-agent-role="dlq-panel">
             <span class="stage-index">08</span>
             <div>
               <p class="stage-name">Postgres / DLQ</p>

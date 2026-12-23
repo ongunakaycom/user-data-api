@@ -76,6 +76,20 @@ try {
     console.log('[smoke] ok / (text/html app shell)');
   }
 
+  // /llms.txt must serve as text/plain and never rewrite to the SPA shell.
+  const llms = await get('/llms.txt');
+  const llmsType = llms.headers.get('content-type') ?? '';
+  const llmsBody = await llms.text();
+  if (!/^text\/plain\b/i.test(llmsType) || !/charset=utf-8/i.test(llmsType)) {
+    fail(`/llms.txt expected text/plain; charset=utf-8, got "${llmsType}"`);
+  } else if (/^\s*<!doctype html/i.test(llmsBody) || /<html[\s>]/i.test(llmsBody)) {
+    fail('/llms.txt returned HTML/SPA fallback instead of plain text');
+  } else if (!llmsBody.includes('Global Webhook / Telemetry Ingestion Storm Pipeline')) {
+    fail('/llms.txt missing expected pipeline description');
+  } else {
+    console.log('[smoke] ok /llms.txt (text/plain agent discovery)');
+  }
+
   const manifest = await checkTelemetry('/telemetry/manifest.json');
   if (manifest) {
     if (!Array.isArray(manifest.artifacts) || !manifest.artifacts.includes('manifest.json')) {
