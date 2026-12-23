@@ -1,0 +1,12 @@
+# Robots exclusion policy for user-data-api-sim.pages.dev
+# Static simulation dashboard — telemetry JSON is public and indexable.
+# Agent discovery files are explicitly allowed for LLM/crawler consumption.
+
+User-agent: *
+Allow: /telemetry/
+Allow: /llms.txt
+Allow: /openapi.yaml
+Allow: /assets/
+Allow: /
+
+Sitemap: https://user-data-api-sim.pages.dev/sitemap.xml

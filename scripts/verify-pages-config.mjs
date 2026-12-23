@@ -137,6 +137,43 @@ if (wildcard) {
   }
 }
 
+// robots.txt must exist and allow agent discovery paths.
+const robotsPath = path.join(PUBLIC_DIR, 'robots.txt');
+try {
+  const robots = await readFile(robotsPath, 'utf8');
+  if (!/User-agent:\s*\*/i.test(robots)) {
+    problems.push('robots.txt must contain a User-agent: * rule');
+  }
+  if (!/Allow:\s*\/llms\.txt/i.test(robots)) {
+    problems.push('robots.txt must Allow: /llms.txt');
+  }
+  if (!/Sitemap:/i.test(robots)) {
+    problems.push('robots.txt must declare a Sitemap: URL');
+  }
+} catch {
+  problems.push('robots.txt is missing from public/');
+}
+
+// sitemap.xml must exist and list the canonical static URLs.
+const sitemapPath = path.join(PUBLIC_DIR, 'sitemap.xml');
+try {
+  const sitemap = await readFile(sitemapPath, 'utf8');
+  if (!/<urlset[^>]*>/i.test(sitemap)) {
+    problems.push('sitemap.xml must contain a <urlset> element');
+  }
+  if (!/<loc>https:\/\/user-data-api-sim\.pages\.dev\/<\/loc>/.test(sitemap)) {
+    problems.push('sitemap.xml must list the canonical homepage URL');
+  }
+  if (!/<loc>.*llms\.txt<\/loc>/.test(sitemap)) {
+    problems.push('sitemap.xml must list /llms.txt');
+  }
+  if (!/<loc>.*openapi\.yaml<\/loc>/.test(sitemap)) {
+    problems.push('sitemap.xml must list /openapi.yaml');
+  }
+} catch {
+  problems.push('sitemap.xml is missing from public/');
+}
+
 if (problems.length > 0) {
   console.error('Cloudflare Pages configuration is invalid:');
   for (const problem of problems) {

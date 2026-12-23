@@ -76,6 +76,36 @@ try {
     console.log('[smoke] ok / (text/html app shell)');
   }
 
+  // robots.txt must serve as plain text and allow agent discovery paths.
+  const robots = await get('/robots.txt');
+  const robotsType = robots.headers.get('content-type') ?? '';
+  const robotsBody = await robots.text();
+  if (!/^text\/plain\b/i.test(robotsType)) {
+    fail(`/robots.txt expected text/plain, got "${robotsType}"`);
+  } else if (!/User-agent:\s*\*/i.test(robotsBody)) {
+    fail('/robots.txt missing User-agent: * rule');
+  } else if (!/Allow:\s*\/llms\.txt/i.test(robotsBody)) {
+    fail('/robots.txt missing Allow: /llms.txt');
+  } else if (!/Sitemap:/i.test(robotsBody)) {
+    fail('/robots.txt missing Sitemap: declaration');
+  } else {
+    console.log('[smoke] ok /robots.txt (text/plain, agent-friendly)');
+  }
+
+  // sitemap.xml must serve valid XML listing canonical URLs.
+  const sitemap = await get('/sitemap.xml');
+  const sitemapType = sitemap.headers.get('content-type') ?? '';
+  const sitemapBody = await sitemap.text();
+  if (!/^application\/xml\b/i.test(sitemapType) && !/^text\/xml\b/i.test(sitemapType)) {
+    fail(`/sitemap.xml expected application/xml, got "${sitemapType}"`);
+  } else if (!/<urlset[^>]*>/i.test(sitemapBody)) {
+    fail('/sitemap.xml missing <urlset> element');
+  } else if (!/<loc>https:\/\/user-data-api-sim\.pages\.dev\/<\/loc>/.test(sitemapBody)) {
+    fail('/sitemap.xml missing canonical homepage URL');
+  } else {
+    console.log('[smoke] ok /sitemap.xml (application/xml, canonical URLs)');
+  }
+
   // /llms.txt must serve as text/plain and never rewrite to the SPA shell.
   const llms = await get('/llms.txt');
   const llmsType = llms.headers.get('content-type') ?? '';
